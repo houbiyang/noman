@@ -277,7 +277,9 @@ class AgentCoordinator:
             consumed = sum(result.get('usage', {}).get('total_tokens', 0) for result in role_reports.values())
             require(consumed < configuration.max_total_tokens, 'MODEL_BUDGET_EXCEEDED', '兵种报告已用尽本次预算，停止总指挥调用')
             tools = RuleTools(view, 'commander')
-            result = self.model_factory(configuration).analyze('commander', dict(state=tools.role_view(), reports=role_reports,
+            # 工具轨迹留在审计结果中，总指挥只接收已校验的报告正文，避免重复传入冻结状态。
+            reports_input = {role: report['output'] for role, report in role_reports.items()}
+            result = self.model_factory(configuration).analyze('commander', dict(state=tools.role_view(), reports=reports_input,
                 reason=checkpoint['reason']), tools, CommanderPlan, lambda: self._guard(run_id, execution_id))
             require(consumed + result.get('usage', {}).get('total_tokens', 0) <= configuration.max_total_tokens,
                     'MODEL_BUDGET_EXCEEDED', '本次累计用量超过预算，未发布方案')

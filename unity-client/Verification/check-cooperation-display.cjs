@@ -68,4 +68,26 @@ async function verifySeatSwitch() {
     assert.doesNotMatch(elements.get('cooperationUnits').innerHTML, /unit-observer/);
     console.log("通过：零值、依赖状态、缺失数据、角色清空、过期响应隔离、文本转义和重复刷新。");
 }
-verifySeatSwitch().catch(error => { console.error(error); process.exitCode = 1; });
+async function verifyConfigurationReadiness() {
+    await assert.rejects(vm.runInContext("saveConfiguration()", context), /请先连接当前对局/);
+    assert.match(html, /id="saveConfig"[^>]*\bdisabled\b/);
+    context.configurationResponse = { side: 'red', configured: true, configuration: {
+        model: { enabled: true, base_url: 'https://api.deepseek.com', model: 'deepseek-flash',
+            credential_ref: 'DEEPSEEK_API_KEY' }, max_total_tokens: 24000,
+        commander: {}, recon: {}, ground: {}, support: {},
+    } };
+    vm.runInContext("configuration=configurationResponse.configuration; renderConfiguration(configurationResponse)", context);
+    assert.equal(elements.get('saveConfig').disabled, false);
+    assert.equal(elements.get('model').value, 'deepseek-flash');
+    assert.equal(elements.get('credential_ref').value, 'DEEPSEEK_API_KEY');
+    elements.get('role').onchange();
+    assert.equal(elements.get('saveConfig').disabled, true);
+    await assert.rejects(vm.runInContext("saveConfiguration()", context), /请先连接当前对局/);
+    console.log('通过：未连接时禁止保存模型，加载后启用，切换席位后重新锁定。');
+}
+function verifyLocalPlanningFeedback() {
+    vm.runInContext("feedback('请先由主持人启用协同测试规则', true)", context);
+    assert.equal(elements.get('planningFeedback')?.textContent, '请先由主持人启用协同测试规则');
+}
+verifyConfigurationReadiness().then(verifySeatSwitch).then(verifyLocalPlanningFeedback)
+    .catch(error => { console.error(error); process.exitCode = 1; });

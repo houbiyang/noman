@@ -48,6 +48,9 @@ class MessageModel:
             content['reasoning_effort'] = model.reasoning_effort
         if tools:
             content["tools"] = tools
+        elif urlsplit(model.base_url).hostname == 'api.deepseek.com':
+            # 工具轮保留调用协议，最终轮使用官方 JSON 模式避免返回说明性文本。
+            content['response_format'] = dict(type='json_object')
         payload = canonical(content).encode("utf-8")
         require(len(payload) <= 240000, "MODEL_INPUT_TOO_LARGE", "本次模型输入超过限制，请减少任务或历史", 422)
         headers = {"Content-Type": "application/json"}
@@ -88,6 +91,11 @@ class MessageModel:
             "不要修改分数、坐标、耐久、资格或规则。只提出本角色授权单位的任务。"
             "每个单位每步只有一个主动作；依赖先完成后才能开始后继任务。"
             "观察需要侦察单位，占点需要陆兵，补给需要保障单位和同方服务对象。"
+            "动作字段约束：move 的 position 与 target_point_id 必须且只能填写一个。"
+            "observe、capture、hold、resupply、wait 均不得填写 position。"
+            "capture、hold 必须填写 target_point_id；resupply 必须填写 target_unit_id。"
+            "hold、wait 的 duration_steps 不得超过 timeout_steps。"
+            "无关的可选目标字段应省略，position 是移动目的地，不能用于记录单位当前位置。"
             "路线、资源或能力未知时列出未知项，不得编造成功或引用。"
             "总指挥需要综合三个报告形成一个无环任务图。"
             "最终仅输出符合以下 JSON Schema 的 JSON 对象：" + canonical(output_model.model_json_schema())
@@ -114,6 +122,17 @@ class MessageModel:
                 try:
                     output = output_model.model_validate_json(content)
                 except (ValueError, ValidationError) as error:
+                    if call_number + 1 < policy.max_model_calls:
+                        # 只在既有预算内修正已收到的结果，不重试失败的网络请求。
+                        issues = ([dict(field='.'.join(str(part) for part in issue['loc']), message=issue['msg'])
+                                   for issue in error.errors(include_input=False, include_context=False, include_url=False)[:10]]
+                                  if isinstance(error, ValidationError) else [dict(message='结果不是合法的契约 JSON')])
+                        correction_message = dict(role='assistant', content=message.get('content'))
+                        if isinstance(message.get('reasoning_content'), str):
+                            correction_message['reasoning_content'] = message['reasoning_content']
+                        messages.extend([correction_message, dict(role='user', content='上一结果未通过程序契约校验。'
+                            '请根据以下错误修正，只返回符合原 JSON Schema 和动作约束的 JSON，不改变输入事实：' + canonical(issues))])
+                        continue
                     raise ServiceError(422, "MODEL_OUTPUT_INVALID", "模型结果不符合本角色结构契约，未创建可采用方案") from error
                 return dict(output=output.model_dump(mode="json", exclude_none=True), usage=totals,
                             model_calls=call_number + 1, tools=trace, real_model_called=True)

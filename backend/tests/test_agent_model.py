@@ -14,6 +14,20 @@ from backend.runtime import ServiceError
 class AgentModelTests(unittest.TestCase):
     """从下一轮实际消息与公开结果验证协议，避免推理上下文丢失或外泄。"""
 
+    def test_prompt_explains_action_constraints_missing_from_json_schema(self):
+        """模型须获得动作互斥条件，不能仅依赖未包含校验器逻辑的 JSON Schema。"""
+        model = MessageModel(AgentConfiguration())
+        toolset = type('EmptyTools', (), {'schemas': []})()
+        response = dict(content=json.dumps(dict(summary='约束提示验证', suggested_tasks=[])))
+        with patch.object(model, 'complete', return_value=(response, {})) as complete:
+            model.analyze('recon', {}, toolset, AgentReport, lambda: None)
+        instructions = complete.call_args.args[0][0]['content']
+        self.assertIn('move 的 position 与 target_point_id 必须且只能填写一个', instructions)
+        self.assertIn('observe、capture、hold、resupply、wait 均不得填写 position', instructions)
+        self.assertIn('capture、hold 必须填写 target_point_id', instructions)
+        self.assertIn('resupply 必须填写 target_unit_id', instructions)
+        self.assertIn('hold、wait 的 duration_steps 不得超过 timeout_steps', instructions)
+
     def test_tool_round_preserves_reasoning_without_publishing_it(self):
         """工具调用历史须带回原始推理字段，公开报告与工具记录不包含该字段。"""
         configuration = AgentConfiguration()
@@ -47,6 +61,39 @@ class AgentModelTests(unittest.TestCase):
         self.assertEqual(assistant_message['reasoning_content'], '测试专用续轮上下文')
         self.assertEqual(result['usage']['total_tokens'], 12)
         self.assertNotIn('测试专用续轮上下文', json.dumps(result, ensure_ascii=False))
+
+    def test_invalid_task_is_corrected_within_existing_call_budget(self):
+        """将契约错误反馈给模型修正，保留思考续轮字段并累计两次用量。"""
+        model = MessageModel(AgentConfiguration())
+        invalid = dict(summary='非法观察坐标', suggested_tasks=[dict(task_id='observe-test',
+            unit_id='R-U01', action='observe', position=dict(x='25', y='44'))])
+        valid = dict(summary='原地观察', suggested_tasks=[dict(task_id='observe-test',
+            unit_id='R-U01', action='observe')])
+        responses = [(dict(content=json.dumps(invalid), reasoning_content='隔离测试思考'), dict(total_tokens=11)),
+                     (dict(content=json.dumps(valid)), dict(total_tokens=7))]
+        toolset = type('EmptyTools', (), {'schemas': []})()
+        with patch.object(model, 'complete', side_effect=responses) as complete:
+            result = model.analyze('recon', {}, toolset, AgentReport, lambda: None)
+        self.assertEqual(result['model_calls'], 2)
+        self.assertEqual(result['usage']['total_tokens'], 18)
+        self.assertNotIn('position', result['output']['suggested_tasks'][0])
+        messages = complete.call_args.args[0]
+        self.assertEqual(messages[-2]['reasoning_content'], '隔离测试思考')
+        self.assertIn('suggested_tasks.0', messages[-1]['content'])
+        self.assertIn('只有移动动作接受目标坐标', messages[-1]['content'])
+        self.assertNotIn('隔离测试思考', json.dumps(result, ensure_ascii=False))
+
+    def test_invalid_output_stops_at_existing_model_call_limit(self):
+        """修正失败后按配置停止，不越过次数预算，也不产生可采用输出。"""
+        configuration = AgentConfiguration()
+        configuration.recon.max_model_calls = 2
+        model = MessageModel(configuration)
+        toolset = type('EmptyTools', (), {'schemas': []})()
+        with patch.object(model, 'complete', return_value=(dict(content='{}'), {})) as complete:
+            with self.assertRaises(ServiceError) as caught:
+                model.analyze('recon', {}, toolset, AgentReport, lambda: None)
+        self.assertEqual(caught.exception.code, 'MODEL_OUTPUT_INVALID')
+        self.assertEqual(complete.call_count, 2)
 
     def test_official_reasoning_parameters_are_sent_without_fixed_temperature(self):
         """Kimi 类接口可使用完成 token 参数并省略固定采样温度，既有接口仍保留默认参数。"""
@@ -87,6 +134,29 @@ class AgentModelTests(unittest.TestCase):
             with self.assertRaises(ServiceError) as caught:
                 MessageModel(configuration).complete([dict(role='user', content='测试')], [])
         self.assertEqual(caught.exception.code, 'MODEL_OUTPUT_TRUNCATED')
+
+    def test_deepseek_final_round_requests_json_without_changing_tool_protocol(self):
+        """DeepSeek 最终输出启用 JSON 模式，工具续轮和其他兼容接口保持原协议。"""
+        tool_schema = dict(type='function', function=dict(name='read_state',
+            parameters=dict(type='object', properties={})))
+        for endpoint, tools in (('https://api.deepseek.com', []),
+                                ('https://api.deepseek.com/v1', [tool_schema]),
+                                ('http://127.0.0.1:1/v1', [])):
+            with self.subTest(endpoint=endpoint, tools=bool(tools)):
+                configuration = AgentConfiguration()
+                configuration.model.enabled = True
+                configuration.model.base_url = endpoint
+                configuration.model.model = 'explicit-test-fixture'
+                configuration.model.credential_ref = 'DEEPSEEK_API_KEY' if endpoint.startswith('https:') else ''
+                response = dict(choices=[dict(message=dict(content='{}'), finish_reason='stop')])
+                with patch.dict('os.environ', {'DEEPSEEK_API_KEY': 'test-only-placeholder'}), patch('backend.agent_model.build_opener') as opener:
+                    opener.return_value.open.return_value = BytesIO(json.dumps(response).encode('utf-8'))
+                    MessageModel(configuration).complete([dict(role='user', content='仅返回 JSON 对象')], tools)
+                payload = json.loads(opener.return_value.open.call_args.args[0].data)
+                if endpoint == 'https://api.deepseek.com':
+                    self.assertEqual(payload['response_format'], dict(type='json_object'))
+                else:
+                    self.assertNotIn('response_format', payload)
 
 
 if __name__ == '__main__':

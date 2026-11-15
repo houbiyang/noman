@@ -167,6 +167,32 @@ class AgentServiceTests(unittest.TestCase):
         self.assertIn('commander', checkpoint.checkpoint['channel_values'])
         self.assertGreaterEqual(len(list(saver.list(checkpoint.config))), 3)
 
+    def test_commander_receives_reports_without_duplicate_tool_traces(self):
+        """总指挥取得完整报告正文，工具记录仅保留在持久化结果，避免重复输入耗尽预算。"""
+        captured = {}
+
+        class TracedRoleFixture(RoleModelFixture):
+            """制造含工具轨迹的报告，检查编排传入的实际上下文。"""
+
+            def analyze(self, role, frozen_input, toolset, output_model, guard):
+                """保留兵种审计轨迹，同时捕获总指挥的输入副本。"""
+                result = super().analyze(role, frozen_input, toolset, output_model, guard)
+                if role == 'commander':
+                    captured.update(deepcopy(frozen_input))
+                else:
+                    result['tools'] = [dict(name='read_state', result=dict(marker='测试工具审计轨迹'))]
+                return result
+
+        self.configure()
+        self.agents.model_factory = TracedRoleFixture
+        run = self.run_agent()
+        self.assertEqual(run['status'], 'waiting_human', run)
+        for role in ('recon', 'ground', 'support'):
+            persisted = run['output']['reports'][role]
+            self.assertEqual(captured['reports'][role], persisted['output'])
+            self.assertEqual(persisted['tools'][0]['result']['marker'], '测试工具审计轨迹')
+        self.assertEqual(run['output']['total_tokens'], 40)
+
     def test_approval_is_explicit_atomic_and_idempotent(self):
         self.configure()
         run = self.run_agent()
