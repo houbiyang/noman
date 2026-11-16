@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import httpx
+from backend.database import protect_file
 from backend.knowledge import KnowledgeGateway, load_corpus, model_fingerprint, read_env
 from backend.runtime import ServiceError
 
@@ -34,7 +35,8 @@ def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temp = path.with_suffix(path.suffix + '.tmp')
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w') as stream:
+    with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+        protect_file(temp)
         json.dump(value, stream, ensure_ascii=False, indent=2)
         stream.write('\n')
     temp.replace(path)
@@ -68,7 +70,8 @@ def init(version):
             (folder / name).mkdir(mode=0o700)
         env = folder / 'service.env'
         fd = os.open(env, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w') as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            protect_file(env)
             stream.write(template.replace('__GENERATED_PER_SIDE__', secrets.token_urlsafe(48)))
     print('已创建两套独立目录及密钥；尚未激活，尚未配置模型或建库。')
 

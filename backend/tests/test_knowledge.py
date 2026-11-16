@@ -2,6 +2,8 @@
 import asyncio
 from copy import deepcopy
 import json
+import os
+import subprocess
 from pathlib import Path
 import shutil
 import tempfile
@@ -353,7 +355,23 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
     async def test_init_unique_credentials_permissions_and_no_overwrite(self):
         envs=[read_env(self.local/'releases'/VERSION/side/'service.env') for side in ('red','blue')]
         self.assertNotEqual(envs[0]['LIGHTRAG_API_KEY'],envs[1]['LIGHTRAG_API_KEY'])
-        self.assertEqual((self.directory/'service.env').stat().st_mode&0o777,0o600)
+        private_json = self.directory / 'permission-fixture.json'
+        self.manage.write_json(private_json, dict(side='red'))
+        for private_path in (self.directory / 'service.env', private_json):
+            if os.name == 'nt':
+                # Windows 使用实际 ACL 核对权限，POSIX 位不能表达 NTFS 的访问规则。
+                literal_path = str(private_path).replace("'", "''")
+                acl_script = ("$ErrorActionPreference='Stop'; $acl=Get-Acl -LiteralPath '" + literal_path + "'; "
+                    "$currentSid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
+                    "@{protected=$acl.AreAccessRulesProtected; current_sid=$currentSid; "
+                    "sids=@($acl.Access | ForEach-Object {$_.IdentityReference.Translate("
+                    "[System.Security.Principal.SecurityIdentifier]).Value})} | ConvertTo-Json -Compress")
+                acl = json.loads(subprocess.check_output(['pwsh.exe', '-NoProfile', '-NonInteractive',
+                    '-Command', acl_script], text=True, encoding='utf-8'))
+                self.assertTrue(acl['protected'])
+                self.assertEqual(set(acl['sids']), {acl['current_sid'], 'S-1-5-18'})
+            else:
+                self.assertEqual(private_path.stat().st_mode & 0o777, 0o600)
         with self.assertRaises(self.manage.ManagementError): self.manage.init(VERSION)
         self.assertFalse((self.local/'backend.json').exists())
 

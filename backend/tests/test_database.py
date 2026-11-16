@@ -188,7 +188,7 @@ class DatabaseChecks(unittest.TestCase):
         """相同摘要的迁移重复执行不重复建表。"""
         database.apply_migrations(self.test_database)
         self.assertEqual(database.execute(self.test_database, "SELECT version FROM infrastructure.schema_migrations ORDER BY version;").splitlines(),
-            ["001_application", "002_vectors", "003_control_guards", "004_current_ui_commands", "005_map_catalog", "006_barracks_commands", "007_battle_reports", "007_movement_commands", "008_barracks_spawning", "009_agent_coordination", "010_history_agent_commands", "011_fivepoint_commands", "012_fivepoint_planning"])
+            ["001_application", "002_vectors", "003_control_guards", "004_current_ui_commands", "005_map_catalog", "006_barracks_commands", "007_battle_reports", "007_movement_commands", "008_barracks_spawning", "009_agent_coordination", "010_history_agent_commands", "011_fivepoint_commands", "011_unit_interactions", "012_fivepoint_planning", "012_manual_battle_commands", "013_merged_battle_commands"])
 
     def test_02_line_endings_compatible_but_sql_changes_rejected(self):
         """历史 LF 摘要可读取 CRLF 检出文件，未知内容摘要仍阻断迁移。"""
