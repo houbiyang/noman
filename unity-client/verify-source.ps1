@@ -4,7 +4,7 @@
 .PARAMETER EditorDirectory
 已安装 Unity 的 Editor 目录。
 .PARAMETER DomainOnly
-仅使用 PowerShell 自带编译能力执行纯状态检查，不需要 Unity SDK。
+使用 PowerShell 自带编译器及现有 Unity 托管程序集执行状态检查，不启动编辑器。
 .NOTES
 使用已有 SDK 和模板程序集缓存；不下载或安装依赖，不替代编辑器导入与运行验收。
 #>
@@ -28,10 +28,14 @@ foreach ($binding in [regex]::Matches($controllerContent, $bindingPattern)) {
     if ($elementName -notin $namedElements) { throw "界面绑定没有对应元素：$elementName" }
 }
 Write-Output "UXML 结构与静态控件名称检查通过：$($namedElements.Count) 个具名元素；这不替代 Unity 资源导入。"
-$contractSources = @('SandboxServerContracts.cs', 'SandboxBattleResult.cs', 'SandboxFivepointView.cs', 'SandboxFivepointPlayback.cs' | ForEach-Object { Join-Path $clientRoot "Assets\Sandbox\Scripts\Domain\$_" })
+$contractSources = @('SandboxServerContracts.cs', 'SandboxBattleResult.cs', 'SandboxFivepointView.cs', 'SandboxFivepointPlayback.cs', 'SandboxBattleDraft.cs', 'SandboxBattlePreflightContracts.cs', 'SandboxRoundReplay.cs' | ForEach-Object { Join-Path $clientRoot "Assets\Sandbox\Scripts\Domain\$_" })
 if ($DomainOnly) {
     $domainSources = @((Join-Path $clientRoot 'Assets\Sandbox\Scripts\Domain\SandboxSession.cs'), (Join-Path $clientRoot 'Assets\Sandbox\Scripts\Domain\SandboxArmy.cs'), (Join-Path $clientRoot 'Verification\DomainChecks.cs')) + $contractSources
-    $compiledTypes = @(Add-Type -Path $domainSources -PassThru -ErrorAction Stop)
+    $domainReferencePaths = @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' | ForEach-Object { $_.FullName })
+    $domainReferencePaths += @('UnityEngine.CoreModule.dll', 'UnityEngine.JSONSerializeModule.dll' | ForEach-Object {
+        Join-Path $EditorDirectory ('Data\Managed\UnityEngine\' + $_)
+    })
+    $compiledTypes = @(Add-Type -Path $domainSources -ReferencedAssemblies $domainReferencePaths -PassThru -ErrorAction Stop)
     $checkType = $compiledTypes | Where-Object { $_.Name -eq 'DomainChecks' }
     $entryPoint = $checkType.GetMethod('Main', [Reflection.BindingFlags]'NonPublic,Static')
     $result = $entryPoint.Invoke($null, $null)
@@ -94,7 +98,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $unityModules 'UnityEditor.CoreModul
 }
 $editorSources = @(Get-ChildItem -LiteralPath (Join-Path $clientRoot 'Assets\Sandbox\Editor') -Filter '*.cs' -Recurse | ForEach-Object { $_.FullName })
 $editorAssembly = Join-Path $outputDirectory 'Qiongtu.Sandbox.Editor.SourceCheck.dll'
-Invoke-SourceCompiler -CompilerArguments (@($baseArguments) + @($editorReferences) + @("-out:$editorAssembly") + @($editorSources)) -ResponseName 'editor.rsp'
+Invoke-SourceCompiler -CompilerArguments (@($baseArguments) + @($editorReferences) + @("-define:UNITY_EDITOR", "-out:$editorAssembly") + @($editorSources)) -ResponseName 'editor.rsp'
 if ($LASTEXITCODE -ne 0) { throw '客户端编辑器源码编译失败' }
 
 $domainSource = Join-Path $clientRoot 'Assets\Sandbox\Scripts\Domain\SandboxSession.cs'
@@ -102,6 +106,10 @@ $armySource = Join-Path $clientRoot 'Assets\Sandbox\Scripts\Domain\SandboxArmy.c
 $domainCheckSource = Join-Path $clientRoot 'Verification\DomainChecks.cs'
 $domainAssembly = Join-Path $outputDirectory 'Qiongtu.Sandbox.DomainChecks.dll'
 $domainReferences = @(Get-ChildItem -LiteralPath $netRuntimeDirectory -Filter '*.dll' | ForEach-Object { '-reference:' + $_.FullName })
+$domainReferences += @(Get-ChildItem -LiteralPath $unityModules -Filter '*.dll' | ForEach-Object { '-reference:' + $_.FullName })
+foreach ($moduleName in @('UnityEngine.CoreModule.dll', 'UnityEngine.JSONSerializeModule.dll')) {
+    Copy-Item -LiteralPath (Join-Path $unityModules $moduleName) -Destination (Join-Path $outputDirectory $moduleName) -Force
+}
 Invoke-SourceCompiler -CompilerArguments (@('-nologo', '-noconfig', '-nostdlib+', '-langversion:9.0', '-warnaserror+', '-target:exe') + @($domainReferences) + @("-out:$domainAssembly", $domainSource, $armySource, $domainCheckSource) + $contractSources) -ResponseName 'domain.rsp'
 if ($LASTEXITCODE -ne 0) { throw '前端状态验证程序编译失败' }
 $runtimeConfiguration = '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"},"rollForward":"LatestMinor"}}'

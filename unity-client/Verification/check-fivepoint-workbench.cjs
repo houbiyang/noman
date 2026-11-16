@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const html = fs.readFileSync(path.resolve(__dirname, "../../backend/agent-workbench.html"), "utf8");
 const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [match[1], {
     textContent: "", innerHTML: "", hidden: false, disabled: false, value: "",
-    classList: { toggle() {} }, querySelectorAll() { return []; },
+    classList: { toggle() {} }, querySelectorAll() { return []; }, addEventListener() {},
 }]));
 const context = vm.createContext({ document: { getElementById: identity => elements.get(identity), querySelectorAll: () => [] },
     structuredClone, setInterval() {}, console, crypto: { randomUUID: () => "fixture-request" } });
@@ -28,12 +28,12 @@ const fixture = {
 context.fixture = fixture;
 
 async function main() {
-    assert.doesNotMatch(html, /围绕三个共享控制点|启用协同测试规则|共享控制区 A \/ B \/ C/);
+    assert.match(html, /id="retrievalForms"/);
     evaluate("view={role:'red',clock:{phase:'preparing'},coordination:{},capabilities:{can_set_ready:true}}; renderPlanning(view)");
     assert.equal(elements.get("plan").disabled, true);
     assert.equal(elements.get("ready").disabled, true);
     assert.match(elements.get("planningSummary").textContent, /旧三点|旧协同/);
-    await assert.rejects(evaluate("plan()"), /五点/);
+    await assert.rejects(evaluate("reviewCandidate('adopt')"), /五点/);
 
     evaluate("view=structuredClone(fixture); renderPlanning(view); renderFivepoint(view)");
     assert.equal(elements.get("plan").disabled, true);

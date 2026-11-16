@@ -33,6 +33,8 @@ namespace Qiongtu.Sandbox
         public bool hasVictory;
         public SandboxVictoryEvidence victory;
         public SandboxFivepointView fivepoint;
+        public SandboxManualBattleView manualBattle;
+        public SandboxReplayPoint[] battlePoints;
     }
 
     public sealed class SandboxHistoryStore

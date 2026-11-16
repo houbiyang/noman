@@ -28,6 +28,8 @@ namespace Qiongtu.Sandbox
         public float health;
         public float maxHealth;
         public SandboxServerUnitAttributes attributes;
+        public float speedMPerMinute, currentSpeedMPerMinute, energy, ammo, maxAmmo;
+        public bool hasCombatResources, docked;
         public string barracksId; // Optional for pre-barracks saves and initial demo units.
 
         /// <summary>创建无共享引用的单位显示副本。</summary>

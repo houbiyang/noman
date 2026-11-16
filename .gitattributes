@@ -1,0 +1,20 @@
+# 摘要绑定的地图及冻结语料保留原始字节，避免 Windows 自动转换换行导致验签失败。
+/unity-client/Assets/Sandbox/Resources/Maps/QinglanValley/map-definition.json -text
+/unity-client/Assets/Sandbox/Resources/Maps/QinglanValley/map-geometry.json -text
+/knowledge/conquest-v1-20261110/agent-01.txt -text
+/knowledge/conquest-v1-20261110/agent-02.txt -text
+/knowledge/conquest-v1-20261110/agent-03.txt -text
+/knowledge/conquest-v1-20261110/agent-04.txt -text
+/knowledge/conquest-v1-20261110/agent-05.txt -text
+/knowledge/conquest-v1-20261110/agent-06.txt -text
+/knowledge/conquest-v1-20261110/agent-07.txt -text
+/knowledge/conquest-v1-20261110/cq-01.txt -text
+/knowledge/conquest-v1-20261110/cq-02.txt -text
+/knowledge/conquest-v1-20261110/cq-03.txt -text
+/knowledge/conquest-v1-20261110/cq-04.txt -text
+/knowledge/conquest-v1-20261110/cq-05.txt -text
+/knowledge/conquest-v1-20261110/cq-06.txt -text
+/knowledge/conquest-v1-20261110/cq-07.txt -text
+/knowledge/conquest-v1-20261110/cq-08.txt -text
+/knowledge/conquest-v1-20261110/evaluation.json -text
+/knowledge/conquest-v1-20261110/manifest.json -text
