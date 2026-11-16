@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from backend import database
+from backend import database, fivepoint_service
 from backend.agent_contracts import AgentConfiguration, AgentReport, CommanderPlan
 from backend.agent_model import MessageModel
 from backend.agent_graph import RunCheckpointSaver, build_graph, invoke_graph
@@ -55,9 +55,14 @@ class AgentCoordinator:
     def configuration(self, game_id, bearer):
         """返回本方非秘密配置及环境变量就绪情况。"""
         principal = self.principal(game_id, bearer)
-        configuration = self.load_configuration(principal['role'])
+        with self.settings.connect() as connection:
+            state = self.sandbox._game(connection, game_id)['state_payload']
+        frozen = fivepoint_service.enabled(state)
+        configuration = (AgentConfiguration.model_validate(state['fivepoint']['frozen']['ai_configurations'][principal['role']])
+                         if frozen else self.load_configuration(principal['role']))
         return dict(side=principal['role'], configuration=configuration.model_dump(),
-                    configured=MessageModel.available(configuration), configuration_scope='本机当前数据库的本方配置')
+                    configured=MessageModel.available(configuration), configuration_frozen=frozen,
+                    configuration_scope='本局开局冻结的本方配置' if frozen else '本机当前数据库的本方配置')
 
     def save_configuration(self, game_id, bearer, configuration):
         """使用受保护临时文件原子替换本方配置，不改动另一方。"""
@@ -65,9 +70,12 @@ class AgentCoordinator:
         self.config_root.mkdir(parents=True, exist_ok=True)
         destination = self.config_root / (principal['role'] + '.json')
         temporary = self.config_root / (principal['role'] + '-' + uuid4().hex + '.json')
-        with CONFIGURATION_LOCK:
-            database.write_private_json(temporary, configuration.model_dump())
-            temporary.replace(destination)
+        with self.settings.connect() as connection:
+            state = self.sandbox._game(connection, game_id, lock=True)['state_payload']
+            require(not fivepoint_service.enabled(state), 'MODEL_CONFIGURATION_FROZEN', '本局模型已在开局冻结，不能在规划时修改')
+            with CONFIGURATION_LOCK:
+                database.write_private_json(temporary, configuration.model_dump())
+                temporary.replace(destination)
         return self.configuration(game_id, bearer)
 
     def request(self, game_id, bearer, request_key, request):
@@ -80,6 +88,8 @@ class AgentCoordinator:
         thread = 'coordination/' + game_id + '/' + principal['role'] + '/' + str(request_key)
         with self.settings.connect() as connection:
             game = self.sandbox._game(connection, game_id, lock=True)
+            require(not fivepoint_service.enabled(game['state_payload']), 'FIVEPOINT_COMMON_PLANNING_REQUIRED',
+                    '五点规则须由主持人启动双方共同规划，不能使用旧单方分析接口')
             principal = self.sandbox._principal(connection, bearer, game_id)
             existing = connection.execute('SELECT * FROM ai_runs WHERE checkpoint_thread_id=%s', (thread,)).fetchone()
             if existing:

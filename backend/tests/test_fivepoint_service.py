@@ -75,6 +75,34 @@ class FivepointServiceTests(unittest.TestCase):
         self.command("delete_unit", dict(unit_id="R-G01"), expected=409)
         self.assertEqual(self.view("red")["units"][1]["attributes"]["damage"], 16)
 
+    def test_fivepoint_rejects_legacy_single_side_analysis(self):
+        """五点局不能绕过共同边界启动旧三点单方规划，也不产生后台模型调用。"""
+        self.command('enable_fivepoint')
+        agents = self.client.app.state.agents
+        with patch.object(agents, 'execute') as execute:
+            response = self.client.post(self.path + '/agents/runs',
+                headers=dict(self.headers['red'], **{'Idempotency-Key': str(uuid4())}),
+                json=dict(context=self.view('red')['context']))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['error']['code'], 'FIVEPOINT_COMMON_PLANNING_REQUIRED')
+        execute.assert_not_called()
+
+    def test_fivepoint_model_configuration_remains_frozen(self):
+        """本方读取的是开局冻结配置，不能通过工作台修改当前规则局模型。"""
+        from backend.agent_contracts import AgentConfiguration
+        configuration = AgentConfiguration()
+        configuration.model.model = 'frozen-model-fixture'
+        self.client.post(self.path + '/agents/configuration', headers=self.headers['red'], json=configuration.model_dump())
+        self.command('enable_fivepoint')
+        changed = configuration.model_copy(deep=True)
+        changed.model.model = 'next-game-fixture'
+        response = self.client.post(self.path + '/agents/configuration', headers=self.headers['red'], json=changed.model_dump())
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['error']['code'], 'MODEL_CONFIGURATION_FROZEN')
+        current = self.client.get(self.path + '/agents/configuration', headers=self.headers['red']).json()
+        self.assertTrue(current['configuration_frozen'])
+        self.assertEqual(current['configuration']['model']['model'], 'frozen-model-fixture')
+
     def test_step_duplicate_and_restore_branch_isolation(self):
         self.enable()
         saved = self.command("create_save")["result"]["save_id"]
