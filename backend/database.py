@@ -184,6 +184,30 @@ def migration_checksums(payload: bytes) -> set[str]:
             (payload, unix_lines, unix_lines.replace(b"\n", b"\r\n"))}
 
 
+def verified_legacy_checksum_condition(version: str, payload: bytes) -> str:
+    """为已通过备份克隆结构核验的007历史摘要生成受限兼容条件。
+
+    Args:
+        version: 当前检查的具名迁移版本。
+        payload: 当前迁移文件的原始字节，仅允许换行转换。
+
+    Returns:
+        附加的SQL校验条件；非认证版本或内容返回空字符串。
+    """
+    # 2026-11-16核对21张业务表及截至五点012的完整结构，原始登记摘要保留。
+    # 核验记录见Verification/生产数据库迁移与历史摘要核验_2026-11-16.md。
+    canonical_digest = hashlib.sha256(payload.replace(b"\r\n", b"\n")).hexdigest()
+    if (version != "007_movement_commands"
+            or canonical_digest != "ffdc39e1d2cb9b02d2d78ef1fba760309739c85ea9326c57f35c4ccf98294b41"):
+        return ""
+    baseline = BACKEND_ROOT / "migrations" / "012_fivepoint_planning.sql"
+    baseline_digests = ", ".join(sql_literal(value) for value in sorted(migration_checksums(baseline.read_bytes())))
+    return (" OR (sha256 = '4edc4c20b0f38749c96b03a65c050eb8d6436138abc296532015179862561e17'"
+            " AND EXISTS (SELECT 1 FROM infrastructure.schema_migrations baseline"
+            " WHERE baseline.version = '012_fivepoint_planning' AND baseline.sha256 IN ("
+            + baseline_digests + ")))")
+
+
 def migration_sql(database: str, enable_vectors: bool = True) -> str:
     """生成带事务锁与文件摘要核对的迁移，不修改已应用版本。"""
     files = [BACKEND_ROOT / "migrations" / "001_application.sql"]
@@ -220,10 +244,11 @@ def migration_sql(database: str, enable_vectors: bool = True) -> str:
         digest = hashlib.sha256(payload).hexdigest()
         compatible_digests = ", ".join(sql_literal(value) for value in sorted(migration_checksums(payload)))
         version = migration_file.stem
+        legacy_condition = verified_legacy_checksum_condition(version, payload)
         pieces.append(f"SELECT EXISTS (SELECT 1 FROM infrastructure.schema_migrations WHERE version = {sql_literal(version)}) AS already_applied \\gset\n")
         pieces.append("\\if :already_applied\n")
         pieces.append("DO $check$ BEGIN IF NOT EXISTS (SELECT 1 FROM infrastructure.schema_migrations WHERE "
-                      f"version = {sql_literal(version)} AND sha256 IN ({compatible_digests})) THEN "
+                      f"version = {sql_literal(version)} AND (sha256 IN ({compatible_digests}){legacy_condition})) THEN "
                       "RAISE EXCEPTION '已应用迁移文件发生变化，请新增迁移而不是修改旧文件'; END IF; END; $check$;\n")
         statement = payload.decode("utf-8-sig")
         if migration_file != files[-1]:

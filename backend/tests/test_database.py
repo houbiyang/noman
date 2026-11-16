@@ -208,6 +208,31 @@ class DatabaseChecks(unittest.TestCase):
         finally:
             database.execute(self.test_database, "UPDATE infrastructure.schema_migrations SET sha256=" + database.sql_literal(raw_digest) + " WHERE version='010_history_agent_commands';")
 
+    def test_02_verified_legacy_checksum_requires_exact_source_and_later_baseline(self):
+        """认证历史摘要只兼容固定SQL及已核验后续基线，不改登记、不接受未知变化。"""
+        version = '007_movement_commands'
+        payload = (database.BACKEND_ROOT / 'migrations' / (version + '.sql')).read_bytes()
+        legacy_digest = '4edc4c20b0f38749c96b03a65c050eb8d6436138abc296532015179862561e17'
+        self.assertIn(legacy_digest, database.verified_legacy_checksum_condition(version, payload))
+        self.assertIn(legacy_digest, database.verified_legacy_checksum_condition(version, payload.replace(b'\r\n', b'\n')))
+        self.assertEqual(database.verified_legacy_checksum_condition(version, payload + b' SELECT 1;'), '')
+        self.assertEqual(database.verified_legacy_checksum_condition('008_barracks_spawning', payload), '')
+        original_digest = database.execute(self.test_database, "SELECT sha256 FROM infrastructure.schema_migrations WHERE version='007_movement_commands';")
+        try:
+            database.execute(self.test_database, "UPDATE infrastructure.schema_migrations SET sha256=" + database.sql_literal(legacy_digest) + " WHERE version='007_movement_commands';")
+            database.apply_migrations(self.test_database)
+            self.assertEqual(database.execute(self.test_database, "SELECT sha256 FROM infrastructure.schema_migrations WHERE version='007_movement_commands';"), legacy_digest)
+            database.execute(self.test_database, "UPDATE infrastructure.schema_migrations SET version='fixture_suspended_012' WHERE version='012_fivepoint_planning';")
+            with self.assertRaisesRegex(database.DatabaseError, '已应用迁移文件发生变化'):
+                database.apply_migrations(self.test_database)
+            database.execute(self.test_database, "UPDATE infrastructure.schema_migrations SET version='012_fivepoint_planning' WHERE version='fixture_suspended_012';")
+            database.execute(self.test_database, "UPDATE infrastructure.schema_migrations SET sha256=" + database.sql_literal('f' * 64) + " WHERE version='007_movement_commands';")
+            with self.assertRaisesRegex(database.DatabaseError, '已应用迁移文件发生变化'):
+                database.apply_migrations(self.test_database)
+        finally:
+            database.execute(self.test_database, "UPDATE infrastructure.schema_migrations SET version='012_fivepoint_planning' WHERE version='fixture_suspended_012';"
+                " UPDATE infrastructure.schema_migrations SET sha256=" + database.sql_literal(original_digest) + " WHERE version='007_movement_commands';")
+
     def test_02_branch_upgrade_preserves_existing_command_history(self):
         """分别从历史报告和智能体分支升级，已有合法命令不能被另一分支的旧约束拒绝。"""
         for source in ("agents", "reports"):
