@@ -23,15 +23,15 @@
     "changes_existing_games": false,
     "approved_map": {
       "map_id": "qinglan-strategic-v6",
-      "definition_sha256": "0877653cbc3f6a4db86c28e28251f8cd731b0e67003780af21594b606ce057d2",
-      "geometry_sha256": "ffaa2deee0a40b1dedba83cd03091e2209ad7623245333f4bb5b5a2027f01194"
+      "definition_sha256": "462bff383b1598b4c013481da26727931296931f93a0a0f55b87eb0ced1acd4f",
+      "geometry_sha256": "c7c29eee34ca81d6fe21bb7f46aa1783d899c001877f24c2e631b4b07b682648"
     }
   },
-  "policy_sha256": "391da0284258bf9ba9feca8d7c340f8d9d897ff7042d366565369102b9e872e0",
+  "policy_sha256": "20c806ad2426ac0f9576f23a088b6bdce9081350b368d05413ff152ed83b8f8e",
   "map_id": "qinglan-strategic-v6",
-  "map_content_hash": "9413e292d2510395757861dd9bb6d4f444031bc0cc98929bb66ddb3f2d12e79b",
-  "definition_sha256": "0877653cbc3f6a4db86c28e28251f8cd731b0e67003780af21594b606ce057d2",
-  "geometry_sha256": "ffaa2deee0a40b1dedba83cd03091e2209ad7623245333f4bb5b5a2027f01194",
+  "map_content_hash": "6fae6e52d80c025a7696ea92cdecb596588fc8cf2bf6498bcd088a3266a11a84",
+  "definition_sha256": "462bff383b1598b4c013481da26727931296931f93a0a0f55b87eb0ced1acd4f",
+  "geometry_sha256": "c7c29eee34ca81d6fe21bb7f46aa1783d899c001877f24c2e631b4b07b682648",
   "playable_bounds_m": {
     "min_x": 0,
     "max_x": 12000,
@@ -4050,5 +4050,5 @@
     "bridges_validated": false,
     "note": "基础分类不授予通行；覆盖层、支撑层及完整占地须另行核验"
   },
-  "payload_sha256": "c5c324bc99d15b1ac5747e03336d63b726621001f13e53e72eb8b812a389fb5e"
+  "payload_sha256": "c1fdf7a7d8e240ae5fab68a0020429132d16804274c51e46507156691e42d7e3"
 }

@@ -20,3 +20,5 @@
 /knowledge/conquest-v1-20261110/manifest.json -text
 # 回滚脚本绑定此迁移的原始摘要，保留开发者提交的 LF 字节。
 /backend/migrations/012_manual_battle_commands.sql -text
+# 接坡补丁使用固定摘要，保留原始字节。
+/unity-client/Assets/Sandbox/Maps/QinglanValley/bridge-approaches.patch.json -text

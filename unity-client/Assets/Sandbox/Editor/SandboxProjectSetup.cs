@@ -106,6 +106,7 @@ namespace Qiongtu.Sandbox.Editor
         [MenuItem("穹图/阶段一/构建现有场景网页版")]
         public static void BuildCurrentWeb()
         {
+            SandboxFivepointBuild.ApplyBridgeApproaches();
             SandboxCaptureChecks.Run();
             SandboxDeploymentBannerChecks.Run();
             SandboxBattleEntryChecks.Run();

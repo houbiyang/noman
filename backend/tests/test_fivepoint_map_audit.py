@@ -2,7 +2,7 @@
 
 import unittest
 
-from backend.fivepoint_map_audit import inspect_map, surface_heights
+from backend.fivepoint_map_audit import audit, inspect_map, surface_heights
 
 
 def road_part(height):
@@ -12,6 +12,21 @@ def road_part(height):
 
 class FivepointMapAuditTests(unittest.TestCase):
     """桥头、版本、退化三角面和缺失语义都不能静默通过。"""
+
+    def test_published_bridge_approaches_remain_continuous(self):
+        """直接检查当前发布资产，防止合并后六处接坡回退而合成夹具仍然通过。"""
+        result = audit()
+        self.assertTrue(result['identity_matches'])
+        self.assertEqual(len(result['bridge_ends']), 6)
+        for endpoint in result['bridge_ends']:
+            with self.subTest(road=endpoint['road_id'], node=endpoint['node_id']):
+                self.assertIsNotNone(endpoint['height_gap_m'])
+                self.assertAlmostEqual(endpoint['height_gap_m'], 0, places=6)
+        self.assertFalse(result['bridge_discontinuities'])
+        self.assertEqual(len(result['bridge_corridors']), 9)
+        for corridor in result['bridge_corridors']:
+            with self.subTest(road=corridor['road_id'], lateral=corridor['lateral_m']):
+                self.assertTrue(corridor['passed'], corridor)
 
     def fixture(self):
         """构造同版本、两端均位于三角形内的单桥地图。"""
