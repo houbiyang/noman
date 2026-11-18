@@ -542,6 +542,12 @@ namespace Qiongtu.Sandbox
             {
                 T result = JsonUtility.FromJson<T>(responseBody);
                 if (result is SandboxServerView view) SandboxServerProjection.NormalizeMissingPlan(view, responseBody);
+                if (result is SandboxFivepointFrameBatch batch && batch.frames != null)
+                {
+                    // 按单帧规则还原批量响应中缺失的可选字段，再交由调用方逐帧校验。
+                    foreach (SandboxServerView frame in batch.frames)
+                        SandboxServerProjection.NormalizeMissingPlan(frame, responseBody);
+                }
                 return result;
             }
             catch (ArgumentException) { return null; }

@@ -56,4 +56,6 @@ namespace Qiongtu.Sandbox
     [Serializable] public sealed class SandboxFivepointEnable { public string control_mode; }
     /// <summary>完整轮推进回执，业务中断不能当作成功连续重试。</summary>
     [Serializable] public sealed class SandboxFivepointProductionResult { public string status; public int completed_steps; public SandboxServerError error; }
+    /// <summary>同一角色、同一分支的一段连续完整步。</summary>
+    [Serializable] public sealed class SandboxFivepointFrameBatch { public string branch_id; public SandboxServerView[] frames; }
 }
