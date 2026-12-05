@@ -158,6 +158,29 @@ pre { max-height: 360px; overflow: auto; padding: 16px; border-radius: 4px; back
 @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .layout aside { position: static; } .toolbar label { margin-left: auto; } .connection-state { flex-basis: 100%; } .page-header { align-items: flex-start; } .page-subtitle { line-height: 1.8; } .flow-panel { align-items: flex-start; gap: 14px; } .flow { gap: 8px; line-height: 1.8; } .roles { grid-template-columns: repeat(4, minmax(0, 1fr)); } .role:nth-child(2) { padding-right: 20px; border-right: 1px solid var(--line-soft); } .role:nth-child(3) { padding-left: 20px; } }
 @media (max-width: 600px) { main { padding: 20px 16px; } .brand-mark, .eyebrow { display: none; } h1 { font-size: 23px; } .page-header { flex-wrap: wrap; gap: 16px; } .page-subtitle { font-size: .78rem; } .back-link { min-height: 36px !important; padding: 7px 12px !important; } .toolbar { padding: 16px; gap: 10px; } .toolbar label { flex-basis: 100%; margin: 0; } .toolbar select { flex: 1; } .toolbar button { flex: 1; padding: 10px; } .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 0; } .metric { display: block; padding: 0 14px; } .metric strong { margin-top: 8px; } .metric:nth-child(3) { border: 0; } .metric:last-child { grid-column: span 2; } .metric strong { font-size: 1.3rem; } #ruleStatus { font-size: 1rem; } .flow-panel { display: block; } .flow-caption { display: block; margin-bottom: 10px; } .panel { padding: 20px; } .card-heading { gap: 8px; flex-wrap: wrap; } .planning-body .actions button { flex: 1; } .roles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .role:nth-child(2) { border: 0; padding-right: 0; } .role:nth-child(3) { padding-left: 0; } .agent-overview { padding: 0; } .execution-panel { padding: 0; } .execution-section { padding: 18px; } .rules-panel { padding: 14px 0; } .fields { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { button, a.button { transition: none; } }
+@media (min-width: 901px) {
+    .layout:has(#configPanel[hidden]):has(#ruleBaselineCard:not([hidden])) { grid-template-columns: clamp(320px, 26%, 480px) minmax(0, 1fr); }
+}
+.layout:has(#ruleBaselineCard:not([hidden])) > aside { display: grid; gap: 20px; }
+.rule-card .card-heading { margin-bottom: 16px; }
+.rule-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+.rule-metrics div { min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 5px; background: var(--field); }
+.rule-metrics dt, .rule-note { color: var(--muted); font-size: .77rem; line-height: 1.65; }
+.rule-metrics dd { margin: 4px 0 0; color: var(--gold-bright); font-size: 1.18rem; font-variant-numeric: tabular-nums; }
+.rule-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.rule-section h3 { margin: 0 0 8px; font-size: .87rem; color: var(--gold-bright); }
+.rule-note { margin: 8px 0 0; }
+.rule-score { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.rule-score div { padding: 8px 5px; border-radius: 4px; text-align: center; background: #333f2a; }
+.rule-score div:nth-child(2) { background: #403428; }
+.rule-score div:nth-child(3) { background: #204033; }
+.rule-score dt { font-size: .73rem; }
+.rule-score dd { margin: 2px 0 0; color: var(--gold-bright); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.rule-list { margin: 0; font-size: .78rem; }
+.rule-list div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 0; }
+.rule-list dt { color: var(--muted); }
+.rule-list dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.rule-card details { margin-top: 14px; }
 </style>
 <main>
 <header class="page-header">
@@ -203,6 +226,42 @@ pre { max-height: 360px; overflow: auto; padding: 16px; border-radius: 4px; back
             <button id="saveConfig" class="primary">保存本方配置</button><p id="modelStatus" class="muted">模型未配置</p>
         </section>
 
+        <section id="ruleBaselineCard" class="panel rule-card" aria-labelledby="ruleCardTitle" hidden>
+            <div class="card-heading"><h2 id="ruleCardTitle">五点对局规则</h2><span class="section-tag">总册 v1.1</span></div>
+            <dl class="rule-metrics">
+                <div><dt>等权控制点</dt><dd id="ruleCardPoints">5 个</dd></div>
+                <div><dt>仿真时限</dt><dd id="ruleCardDuration">60 分钟</dd></div>
+            </dl>
+            <p class="rule-note">坦克和保障车连续有效驻留 30 秒可推进一个阶段。敌方据点先中立化，再占领。无人机负责侦察。</p>
+            <div class="rule-section">
+                <h3>计分上限 · 120 分</h3>
+                <dl class="rule-score">
+                    <div><dt>占点</dt><dd>70</dd></div>
+                    <div><dt>击毁</dt><dd>20</dd></div>
+                    <div><dt>期末资源</dt><dd>30</dd></div>
+                </dl>
+                <p class="rule-note">已占据点在无敌方合格单位在场时累计占点分。期末资源按剩余比例计分，能源 15 分、弹药 9 分、材料 6 分。</p>
+            </div>
+            <div class="rule-section">
+                <h3>结算与规划</h3>
+                <dl class="rule-list">
+                    <div><dt>完整结算</dt><dd id="ruleCardSettlement">待连接</dd></div>
+                    <div id="ruleCardModeRow" hidden><dt>本局模式</dt><dd id="ruleCardMode"></dd></div>
+                    <div id="ruleCardPlanningRow"><dt>AI 共同规划</dt><dd id="ruleCardPlanning">每 60 仿真秒</dd></div>
+                    <div id="ruleCardBudgetRow"><dt>整轮模型规划时限</dt><dd>120 现实秒</dd></div>
+                </dl>
+                <p id="ruleCardClockNote" class="rule-note" hidden></p>
+            </div>
+            <div class="rule-section">
+                <h3>胜负判定</h3>
+                <p class="rule-note">一方全灭则该方告负。双方同一步全灭或打满时限，先比未舍入总分，再比有效控点量，仍相同则平局。</p>
+            </div>
+            <details>
+                <summary>开局冻结与特殊终局</summary>
+                <p class="rule-note">每方至少部署一个单位。开局冻结双方编制、兵营、五点、资源与击毁分母、地图和规则版本、控制模式及模型配置。</p>
+                <p class="rule-note">单方投降告负，同一边界双方投降判平局。技术中止保留统计。</p>
+            </details>
+        </section>
     </aside>
     <div class="operations-column">
         <section id="planningPanel" class="panel planning-card">
@@ -259,7 +318,39 @@ const element=id=>document.getElementById(id);
 const text=value=>String(value??'—');
 const escaped=value=>text(value).replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 /** 根据角色过滤视图展示单位、任务、观察和已保存事件。 */
+/**
+ * 用当前席位的快照更新规则卡片，区分准备参数和已冻结的结算节奏。
+ * @param {object|null} current 当前席位的服务端投影。
+ * @returns {void}
+ */
+function renderRuleCard(current) {
+    const core = current?.fivepoint?.rule_version === 'qinglan-fivepoint-custom-v1.1' ? current.fivepoint : null;
+    const preparation = current?.ruleset?.rule_version === 'qinglan-fivepoint-custom-v1.1' && !core ? current.ruleset : null;
+    const configuredInterval = core?.settlement_seconds ?? (core ? current.clock?.step_seconds : preparation?.step_seconds);
+    const changeStep = core?.settlement_origin_step;
+    const beforeSwitch = configuredInterval === 10 && changeStep > 0 && core.step < changeStep;
+    const interval = beforeSwitch ? 5 : configuredInterval;
+    const showSwitch = core != null && configuredInterval === 10 && changeStep > 0;
+    const duration = preparation?.duration_seconds ?? 3600;
+    element('ruleBaselineCard').hidden = !core && !preparation;
+    const pointCount = core?.points?.length ?? preparation?.point_count ?? 5;
+    element('ruleCardTitle').textContent = core ? '本局规则基线' : '五点对局规则';
+    element('ruleCardPoints').textContent = `${pointCount} 个`;
+    element('ruleCardDuration').textContent = duration % 60 === 0 ? `${duration / 60} 分钟` : `${duration} 仿真秒`;
+    element('ruleCardSettlement').textContent = interval > 0 ? `每 ${interval} 仿真秒${preparation ? '（待冻结）' : ''}`
+        : current ? '—' : '待连接';
+    element('ruleCardModeRow').hidden = !core;
+    element('ruleCardMode').textContent = core?.control_mode === 'auto' ? 'AI 自动' : core?.persistent_tasks ? '人工持续任务' : '人工确认';
+    element('ruleCardPlanningRow').hidden = core != null && core.control_mode !== 'auto';
+    element('ruleCardBudgetRow').hidden = element('ruleCardPlanningRow').hidden;
+    element('ruleCardPlanning').textContent = `每 ${preparation?.plan_seconds ?? 60} 仿真秒`;
+    element('ruleCardClockNote').hidden = !showSwitch;
+    element('ruleCardClockNote').textContent = showSwitch
+        ? `本局从第 ${changeStep * 5} 仿真秒起改为每 10 秒结算，此前每 5 秒结算。` : '';
+}
+
 function renderCooperation(current) {
+    renderRuleCard(current);
     const containers = ['cooperationUnits', 'cooperationTasks', 'observationRecords', 'cooperationTimeline'];
     if (!current) {
         for (const id of containers) element(id).innerHTML = '<p class="muted">连接席位后查看记录。</p>';
