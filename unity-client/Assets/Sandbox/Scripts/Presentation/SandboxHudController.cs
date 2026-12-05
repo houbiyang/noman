@@ -33,6 +33,10 @@ namespace Qiongtu.Sandbox
         private bool facilitiesVisible = true;
         private Action modalAction;
         private Label groundProjectionLabel;
+        private VisualElement deliveryLinks;
+        private SandboxFieldDelivery preparationDelivery;
+        private float preparationDeliveryStarted;
+        private const float PreparationDeliveryDuration = 5f;
         private readonly Dictionary<string, Label> mapLabels = new Dictionary<string, Label>();
 
         /// <summary>连接场景、相机和数据适配器，创建原生 UI Toolkit 文档。</summary>
@@ -68,7 +72,7 @@ namespace Qiongtu.Sandbox
             root.style.unityFontDefinition = FontDefinition.FromFont(runtimeFont);
             root.RegisterCallback<GeometryChangedEvent>(_ => root.EnableInClassList("compact", root.resolvedStyle.width < 1450));
             cameraRig.IsPointerOverUi = IsPointerOverUi;
-            cameraRig.IsEditingUi = () => activePanel != null || modalAction != null || armyOverlay != null || connectionOverlay != null || settingsOverlay != null || battleOverlay != null || recordedOverlay != null;
+            cameraRig.IsEditingUi = () => testOpen || activePanel != null || modalAction != null || armyOverlay != null || connectionOverlay != null || settingsOverlay != null || battleOverlay != null || recordedOverlay != null;
             cameraRig.IsMapCommand = () => pendingArmyType.HasValue || pendingMoveId != null || pendingReconId != null;
             cameraRig.IsBarracksPlacement = () => pendingArmyType.HasValue;
             cameraRig.MapClicked += HandleArmyMapClick;
@@ -120,7 +124,14 @@ namespace Qiongtu.Sandbox
             projection = serverMode ? ServerProjection() : source.GetProjection(role);
             if (serverMode) role = projection.role;
             RefreshDeploymentStageBanner();
-            world.ApplyProjection(projection, serverMode, serverMode ? serverClient.View?.movement_paths : null, serverMode ? (serverClient.View?.units ?? Array.Empty<SandboxServerUnit>()).Concat(serverClient.View?.contacts ?? Array.Empty<SandboxServerUnit>()).ToArray() : null, serverMode ? serverClient.View : null);
+            RefreshFivepointScoreboard(serverMode ? serverClient.View?.fivepoint : null);
+            world.ApplyProjection(projection, serverMode, serverMode ? serverClient.View?.movement_paths : null,
+                serverMode ? (serverClient.View?.units ?? Array.Empty<SandboxServerUnit>())
+                    .Concat(serverClient.View?.contacts ?? Array.Empty<SandboxServerUnit>()).ToArray() : null,
+                serverMode ? serverClient.View : null,
+                upcomingFrame: serverMode ? serverClient.FivepointSegmentTarget : null,
+                preparationTestUnitId: submittedPreparationUnit,
+                playbackRate: serverMode && serverClient.PlaybackTiming.Rate > 0 ? (float)serverClient.PlaybackTiming.Rate : 1);
             world.ApplyFivepoint(serverMode ? serverClient.View?.fivepoint : null);
             if (!projection.units.Any(unit => unit.id == selectedId)) selectedId = projection.units.FirstOrDefault()?.id;
             RebuildMapLabels();
@@ -158,6 +169,23 @@ namespace Qiongtu.Sandbox
             ObserveMatchEnd();
         }
 
+        /// <summary>显示当前播放帧的公开占点分，终局到达后显示双方总分。</summary>
+        /// <param name="frame">当前地图播放的五点对局帧。</param>
+        private void RefreshFivepointScoreboard(SandboxFivepointView frame)
+        {
+            VisualElement scoreboard = root.Q("fivepointScoreboard");
+            SandboxFivepointScores finalScores = frame?.phase == "finished" ? frame.result?.scores : null;
+            bool show = (frame?.public_control != null || finalScores != null)
+                && root.Q("deploymentStageBanner").ClassListContains("hidden");
+            scoreboard.EnableInClassList("hidden", !show);
+            if (!show) return;
+
+            bool final = finalScores != null;
+            SetText("fivepointScoreboardTitle", final ? "终局总分" : "占点分");
+            SetText("fivepointRedScore", SandboxFivepointView.Display(final ? finalScores.red?.total : frame.public_control.red));
+            SetText("fivepointBlueScore", SandboxFivepointView.Display(final ? finalScores.blue?.total : frame.public_control.blue));
+        }
+
         /// <summary>清理旧角色私有对象、草稿和相机目标后切换角色。</summary>
         private void ChangeRole(SandboxRole next)
         {
@@ -185,6 +213,8 @@ namespace Qiongtu.Sandbox
             if (settingsOverlay != null) { RequestCloseSettings(() => SelectUnit(unitId)); return; }
             if (unitId == null || !projection.units.Any(unit => unit.id == unitId)) return;
             selectedId = unitId;
+            if (manualCommandUnit != null && ManualCommandSide)
+                manualCommandUnit.value = manualCommandUnit.choices.Contains(unitId) ? unitId : null;
             RebuildMapLabels();
             if (cameraRig.IsFollowing) cameraRig.Follow(selectedId);
             world.Select(selectedId);
@@ -589,7 +619,13 @@ namespace Qiongtu.Sandbox
             }
             UpdateUnitHover();
             Keyboard keyboard = Keyboard.current;
+            if (testOpen && testTask.Contains(root.focusController?.focusedElement as VisualElement)) return;
             UpdateDeploymentMovement();
+            if (preparationMovementPlaying && !world.IsUnitAnimating(submittedPreparationUnit))
+            {
+                preparationMovementPlaying = false;
+                RefreshPreparationMovement(serverClient.View);
+            }
             if (keyboard == null) return;
             if (connectionOverlay != null)
             {
@@ -626,6 +662,19 @@ namespace Qiongtu.Sandbox
             VisualElement annotations = root.Q("mapAnnotations");
             annotations.Clear();
             mapLabels.Clear();
+            var deliveries = serverMode ? serverClient.View?.fivepoint?.field_deliveries : null;
+            if (preparationDelivery != null && SameTestSeat(testGeneration, testBranch) && IsPreparationSide(serverClient.View))
+                deliveries = new[] { preparationDelivery };
+            else
+                preparationDelivery = null;
+            deliveryLinks = null;
+            if (deliveries != null && deliveries.Length > 0)
+            {
+                deliveryLinks = new VisualElement { pickingMode = PickingMode.Ignore };
+                deliveryLinks.AddToClassList("map-annotations");
+                deliveryLinks.generateVisualContent += context => DrawDeliveryLinks(context, deliveries);
+                annotations.Add(deliveryLinks);
+            }
             groundProjectionLabel = new Label { name = "unit-ground-projection", pickingMode = PickingMode.Ignore };
             groundProjectionLabel.AddToClassList("map-label");
             groundProjectionLabel.style.display = DisplayStyle.None;
@@ -633,9 +682,23 @@ namespace Qiongtu.Sandbox
             foreach (SandboxUnitData unit in projection.units)
             {
                 var label = new Label(UnitMapCaption(unit)) { pickingMode = PickingMode.Ignore };
+                if (testUnitId == unit.id)
+                {
+                    label.text = "点名报到 · " + unit.id;
+                    label.style.backgroundColor = new Color(.06f, .39f, .28f, .98f);
+                    label.style.color = Color.white;
+                }
+                if (receiptPulseUnit == unit.id && SameTestSeat(testGeneration, testBranch) && IsPreparationSide(serverClient.View))
+                    label.text += "\n测试回执已收到";
                 label.AddToClassList("map-label");
                 label.AddToClassList(unit.side == SandboxRole.Red ? "red-text" : "blue-text");
                 label.EnableInClassList("selected-map-unit", unit.id == selectedId);
+                var delivery = deliveries?.FirstOrDefault(item => item.source_id == unit.id || item.target_id == unit.id);
+                if (delivery != null)
+                {
+                    label.userData = delivery;
+                    label.text += "\n" + delivery.Caption(delivery.target_id == unit.id);
+                }
                 if (unit.maxHealth > 0)
                 {
                     var health = new ProgressBar { lowValue = 0, highValue = unit.maxHealth, value = unit.health,
@@ -685,10 +748,87 @@ namespace Qiongtu.Sandbox
             }
         }
 
+        /// <summary>短暂显示服务器已确认的测试交付。</summary>
+        /// <param name="receipt">当前准备局的测试能源交付回执。</param>
+        private void ShowPreparationDelivery(SandboxDeploymentSupplyReceipt receipt)
+        {
+            preparationDelivery = new SandboxFieldDelivery
+            {
+                source_id = receipt.source_id,
+                target_id = receipt.target_id,
+                category = "test_energy",
+                amount = receipt.amount.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture)
+            };
+            preparationDeliveryStarted = Time.unscaledTime;
+            RebuildMapLabels();
+        }
+
+        /// <summary>用屏幕空间箭头连接已确认交付的双方，缩放地图时保持线宽。</summary>
+        /// <param name="context">地图标注图层的绘制上下文。</param>
+        /// <param name="deliveries">当前席位在当前播放步可见的实际交付。</param>
+        private void DrawDeliveryLinks(MeshGenerationContext context, SandboxFieldDelivery[] deliveries)
+        {
+            var painter = context.painter2D;
+            painter.strokeColor = new Color(.42f, .96f, .65f);
+            painter.lineWidth = 3;
+            foreach (var delivery in deliveries)
+            {
+                Transform sourceUnit = world.FindUnit(delivery.source_id);
+                Transform targetUnit = world.FindUnit(delivery.target_id);
+                if (sourceUnit == null || targetUnit == null) continue;
+                Vector3 start = cameraRig.WorldToScreen(sourceUnit.position);
+                Vector3 end = cameraRig.WorldToScreen(targetUnit.position);
+                if (start.z <= 0 || end.z <= 0) continue;
+                var layer = context.visualElement;
+                Vector2 origin = layer.WorldToLocal(RuntimePanelUtils.ScreenToPanel(layer.panel, new Vector2(start.x, Screen.height - start.y)));
+                Vector2 destination = layer.WorldToLocal(RuntimePanelUtils.ScreenToPanel(layer.panel, new Vector2(end.x, Screen.height - end.y)));
+                Vector2 offset = destination - origin;
+                if (offset.sqrMagnitude < 1) continue;
+                Vector2 arrow = offset.normalized * Mathf.Min(8, offset.magnitude * .35f);
+                Vector2 wing = new Vector2(-arrow.y, arrow.x) * .55f;
+                painter.BeginPath();
+                painter.MoveTo(origin);
+                painter.LineTo(destination);
+                painter.MoveTo(destination - arrow + wing);
+                painter.LineTo(destination);
+                painter.LineTo(destination - arrow - wing);
+                painter.Stroke();
+                if (delivery == preparationDelivery)
+                {
+                    float pulse = Mathf.Repeat((Time.unscaledTime - preparationDeliveryStarted) / 0.9f, 1);
+                    Vector2 center = Vector2.Lerp(origin, destination, pulse);
+                    painter.fillColor = new Color(.85f, 1f, .91f);
+                    painter.BeginPath();
+                    painter.Arc(center, 5, 0, 360);
+                    painter.Fill();
+                }
+            }
+        }
+
         /// <summary>在相机完成观察更新后定位屏幕标签，不改变业务坐标。</summary>
         private void LateUpdate()
         {
             if (root?.panel == null) return;
+            if (receiptPulseUnit != null)
+            {
+                float elapsed = Time.unscaledTime - receiptPulseStarted;
+                if (elapsed >= ReceiptPulseSeconds || !SameTestSeat(testGeneration, testBranch) || !IsPreparationSide(serverClient.View))
+                {
+                    receiptPulseUnit = null;
+                    RebuildMapLabels();
+                }
+                else if (mapLabels.TryGetValue(receiptPulseUnit, out Label marker))
+                    marker.style.backgroundColor = Color.Lerp(new Color(.05f, .18f, .22f), new Color(.08f, .52f, .57f),
+                        Mathf.PingPong(elapsed * 2, 1));
+            }
+            if (preparationDelivery != null && (Time.unscaledTime - preparationDeliveryStarted >= PreparationDeliveryDuration
+                || !SameTestSeat(testGeneration, testBranch) || !IsPreparationSide(serverClient.View)))
+            {
+                preparationDelivery = null;
+                RebuildMapLabels();
+            }
+            deliveryLinks?.MarkDirtyRepaint();
+            TickMovementPreview();
             UpdateGroundProjectionLabel();
             foreach (KeyValuePair<string, Label> pair in mapLabels)
             {
@@ -712,6 +852,8 @@ namespace Qiongtu.Sandbox
                 pair.Value.style.left = deploymentPoint ? Mathf.Clamp(labelLeft, 8, Mathf.Max(8, root.resolvedStyle.width - labelWidth - 8)) : labelLeft;
                 pair.Value.style.top = deploymentPoint ? Mathf.Max(16, panelPosition.y - labelHeight - 6)
                     : panelPosition.y - (camp != null || unit != null ? labelHeight + (unit != null ? 8 : 0) : 0);
+                if (pair.Value.userData is SandboxFieldDelivery delivery && delivery.source_id == pair.Key)
+                    pair.Value.style.top = panelPosition.y + 8;
             }
         }
 
@@ -803,6 +945,7 @@ namespace Qiongtu.Sandbox
         /// <summary>清理相机回调和运行时界面资源。</summary>
         private void OnDestroy()
         {
+            ClearMovementPreview();
             CloseRecordedReplay();
             playing = false;
             if (cameraRig != null)

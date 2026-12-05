@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 BACKEND_ROOT = Path(__file__).resolve().parent
 LOCAL_ROOT = BACKEND_ROOT / ".local"
 POSTGRES_BIN = Path(os.environ.get("QIONGTU_POSTGRES_BIN", r"D:\PostgreSQL\18\bin"))
-POSTGRES_PORT = int(os.environ.get("QIONGTU_POSTGRES_PORT", "55433"))
 DATABASE_NAME = "qiongtu_sandbox_v1"
 APPLICATION_ROLE = "qiongtu_app_v1"
 CONFIG_PATH = LOCAL_ROOT / "database-v1.json"
@@ -33,6 +32,23 @@ EXPECTED_TABLES = frozenset({
 
 class DatabaseError(RuntimeError):
     """表示可公开显示且不包含连接凭据的数据库管理错误。"""
+
+
+def configured_port() -> int:
+    """管理命令使用项目保存的本机端口，保留既有环境覆盖与首次初始化默认值。"""
+    override = os.environ.get("QIONGTU_POSTGRES_PORT")
+    if override is not None:
+        port = int(override)
+    elif CONFIG_PATH.exists():
+        port = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["port"]
+    else:
+        port = 55433
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise DatabaseError("项目数据库端口无效")
+    return port
+
+
+POSTGRES_PORT = configured_port()
 
 
 def sql_literal(value: str) -> str:
@@ -121,7 +137,7 @@ def start_cluster() -> None:
     """启动项目既有回环地址实例，校验其配置，不操作其他实例。"""
     data_directory = LOCAL_ROOT / "pgdata"
     configuration = (data_directory / "postgresql.conf").read_text(encoding="utf-8-sig")
-    if not re.search(r"(?m)^port\s*=\s*55433\s*(?:#.*)?$", configuration):
+    if not re.search(rf"(?m)^port\s*=\s*{POSTGRES_PORT}\s*(?:#.*)?$", configuration):
         raise DatabaseError("项目实例端口与预期不符，未启动")
     if not re.search(r"(?m)^listen_addresses\s*=\s*'127\.0\.0\.1'\s*(?:#.*)?$", configuration):
         raise DatabaseError("项目实例未限制为回环地址，未启动")
@@ -346,7 +362,7 @@ def backup_database() -> Path:
     with output.open("xb"):
         pass
     protect_file(output)
-    result = subprocess.run([str(POSTGRES_BIN / "pg_dump.exe"), "-w", "-h", "127.0.0.1", "-p", "55433", "-U", "battle_admin",
+    result = subprocess.run([str(POSTGRES_BIN / "pg_dump.exe"), "-w", "-h", "127.0.0.1", "-p", str(POSTGRES_PORT), "-U", "battle_admin",
                              "-d", DATABASE_NAME, "-Fc", "-f", str(output)], capture_output=True, env=environment(admin_password()))
     if result.returncode:
         raise DatabaseError("新库备份失败，未将其标记为成功备份")

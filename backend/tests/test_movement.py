@@ -43,6 +43,23 @@ class MovementTests(TestCase):
         self.assertEqual(route['status'],'arrived')
         self.assertAlmostEqual(self.unit['energy'],92,5)
 
+    def test_published_road_passage_resolves_grid_aliasing_and_keeps_camp_collision(self):
+        self.grid[:] = bytes([6]) * len(self.grid)
+        self.meta.update(road_nodes=[dict(id='a', xy=[100, 500]), dict(id='b', xy=[1400, 500])],
+                         roads=self.data['roads'],
+                         road_passages={'road': dict(kinds=['ground'], records=[[.5, 'road', 0], [1, 'bridge', .12]])})
+        navigator = movement.Navigator(self.state, self.unit, 'move')
+        self.assertTrue(navigator.clear((200, 500)))
+        self.assertFalse(navigator.clear((200, 505)))
+        forward = navigator.segment((200, 500), (1200, 500))
+        backward = navigator.segment((1200, 500), (200, 500))
+        self.assertEqual([piece['terrain'] for piece in forward], [piece['terrain'] for piece in reversed(backward)])
+        self.assertIsNone(navigator.segment((200, 500), (1200, 505)))
+        self.state['camps'] = [dict(camp_id='other', position=spatial.business((520, 500)))]
+        self.assertIsNone(movement.Navigator(self.state, self.unit, 'move').segment((200, 500), (1200, 500)))
+        support = dict(self.unit, unit_type='support')
+        self.assertFalse(movement.Navigator(self.state, support, 'move').clear((200, 500)))
+
     def blocker(self, point=(520,500), kind='ground', identity='B-G01'):
         other=deepcopy(self.unit)
         other.update(unit_id=identity,side='blue',unit_type=kind,position=spatial.business(point))
@@ -170,6 +187,43 @@ class MovementTests(TestCase):
         """起终点合法也不能直接穿过中间河道。"""
         for row in range(300): self.grid[row*300+100:row*300+104]=bytes([5])*4
         self.assertIsNone(movement.Navigator(self.state,self.unit,'move').segment((200,500),(800,500)))
+
+    def test_preparation_search_retries_long_detour(self):
+        """常规搜索超限后，准备阶段仍能绕过障碍并到达指定的非格心坐标。"""
+        self.data['roads'] = []
+        self.grid[:] = bytes([1]) * len(self.grid)
+        self.grid[100 * 300 + 100] = 6
+        target = (1201, 501)
+        with patch('backend.movement.MAX_GRID_VISITS', 500):
+            self.state['lifecycle']['phase'] = 'paused'
+            with self.assertRaises(ServiceError) as failure:
+                self.route(target=target)
+            self.assertEqual(failure.exception.code, 'ROUTE_SEARCH_LIMIT')
+            self.state['lifecycle']['phase'] = 'preparing'
+            sampled_edges = set()
+            original_segment = movement.Navigator.segment
+
+            def sample_once(navigator, start, end, cost_only=False):
+                """同一次网格试走及其重试只采样一次同向搜索边。"""
+                if cost_only:
+                    edge = (tuple(start), tuple(end))
+                    self.assertNotIn(edge, sampled_edges)
+                    sampled_edges.add(edge)
+                return original_segment(navigator, start, end, cost_only)
+
+            with patch.object(movement.Navigator, 'segment', sample_once):
+                route = self.route(target=target)
+            self.assertTrue(sampled_edges)
+        navigator = movement.Navigator(self.state, self.unit, 'move')
+        self.assertIsNone(navigator.segment((200, 500), target))
+        self.assertIsNotNone(navigator.segments(route['points']))
+        for step in range(10):
+            movement.advance_unit(self.state, self.unit, route, deployment=True)
+            if route['status'] == 'arrived':
+                break
+        self.assertEqual(route['status'], 'arrived')
+        for actual, expected in zip(spatial.meters(self.unit['position']), target):
+            self.assertAlmostEqual(actual, expected, places=4)
 
     def test_search_cost_matches_confirmed_route_cost(self):
         """搜索边权与最终逐段证据的预计耗时保持一致。"""

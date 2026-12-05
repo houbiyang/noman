@@ -5,8 +5,9 @@ from fractions import Fraction
 import hashlib
 import json
 
+from backend.fivepoint_clock import next_step, step_span
 from backend.fivepoint_parameters import (
-    VERSION, TERRAIN_VERSION, SIDES, UNIT_PROFILES, PUBLIC_RESOURCES, CARGO_CAPACITY,
+    VERSION, TERRAIN_VERSION, ENCOUNTER_RULE, ENCOUNTER_RULE_MINUTE, SIDES, UNIT_PROFILES, PUBLIC_RESOURCES, CARGO_CAPACITY,
     STEP_SECONDS, DURATION_SECONDS, PLAN_SECONDS, require, number, roster_baseline, score,
 )
 
@@ -63,7 +64,8 @@ def initialize(rosters: dict, points: list, camps: list, map_hash: str, geometry
     require(len({unit["unit_id"] for unit in units}) == len(units)
             and all(isinstance(unit["unit_id"], str) and unit["unit_id"] for unit in units),
             "UNIT_ID_INVALID", "单位标识必须非空且全局唯一")
-    frozen = dict(rule_version=VERSION, terrain_version=TERRAIN_VERSION, map_hash=map_hash,
+    frozen = dict(rule_version=VERSION, terrain_version=TERRAIN_VERSION, encounter_rule=ENCOUNTER_RULE,
+                  map_hash=map_hash,
                   capacity_per_side=capacity_per_side, rosters=deepcopy(rosters), baselines=baselines,
                   points=deepcopy(points), camps=deepcopy(camps))
     state = dict(schema_version="fivepoint-state-v1", frozen=frozen, frozen_hash=digest(frozen),
@@ -183,7 +185,7 @@ def retire(state: dict, unit: dict, reason: str) -> None:
         unit["cargo"][category] = "0"
     unit.update(hp="0", energy="0", ammo=0, retired=reason, queue_since=None, queue_camp=None)
     state["plans"][unit["side"]].pop(unit["unit_id"], None)
-    state["events"].append(dict(kind=reason, unit_id=unit["unit_id"], second=(state["step"] + 1) * 5))
+    state["events"].append(dict(kind=reason, unit_id=unit["unit_id"], second=next_step(state) * STEP_SECONDS))
 
 
 def check_orders(state: dict, side: str, orders: dict) -> None:
@@ -345,14 +347,15 @@ def update_points(state: dict, before: dict, snapshot: dict, moved: set) -> None
         resident = side is not None and any(identity not in moved and alive(units[identity])
             and identity in before[point["point_id"]][side] for identity in present[side])
         if resident and side != old_owner:
-            point["progress"] = point["progress"] + 5 if point["candidate"] == side else 5
+            duration = step_span(state) * STEP_SECONDS
+            point["progress"] = (point["progress"] if point["candidate"] == side else 0) + duration
             point["candidate"] = side
-            if point["progress"] == 30:
+            if point["progress"] >= 30:
                 point.update(owner=None if old_owner else side, candidate=None, progress=0)
         else:
             point.update(candidate=None, progress=0)
         if old_owner and point["owner"] == old_owner and not present["blue" if old_owner == "red" else "red"]:
-            state["control"][old_owner] += 1
+            state["control"][old_owner] += step_span(state)
 
 
 def point_snapshot(state: dict, geometry, initially_active: set) -> dict:
@@ -365,19 +368,184 @@ def point_snapshot(state: dict, geometry, initially_active: set) -> dict:
 
 def update_observation(state: dict, geometry, initially_active: set, transitioning: dict, observation_second=None) -> None:
     """仅保存本方当前所见及最后观察副本；隐藏目标移动不更新历史位置。"""
+    state["recon_samples"] = {}
     for side in SIDES:
         observers = [unit for unit in state["units"] if unit["side"] == side and alive(unit)
                      and unit["unit_id"] in initially_active and number(unit["energy"]) > 0
                      and unit["unit_id"] not in transitioning
                      and (unit["unit_type"] != "recon" or unit["flight"] == "airborne")]
+        drones = [unit for unit in observers if unit["unit_type"] == "recon"]
+        ground_observers = [unit for unit in observers if unit["unit_type"] != "recon"]
+        samples = {unit["unit_id"]: dict(unit_id=unit["unit_id"], observing=False, radius_m=None, contact_ids=[])
+                   for unit in state["units"] if unit["side"] == side and unit["unit_type"] == "recon"}
+        for drone in drones:
+            samples[drone["unit_id"]].update(observing=True, radius_m=geometry.recon_range(drone))
+        state["recon_samples"][side] = samples
         seen = []
         for target in state["units"]:
-            if target["side"] != side and alive(target) and any(geometry.can_observe(observer, target) for observer in observers):
+            if target["side"] == side or not alive(target):
+                continue
+            observed_by_drone = False
+            for drone in drones:
+                if geometry.can_observe(drone, target):
+                    samples[drone["unit_id"]]["contact_ids"].append(target["unit_id"])
+                    observed_by_drone = True
+            if observed_by_drone or any(geometry.can_observe(observer, target) for observer in ground_observers):
                 seen.append(target["unit_id"])
                 state["history"][side][target["unit_id"]] = dict(unit_id=target["unit_id"],
                     unit_type=target["unit_type"], position=deepcopy(target["position"]), hp=target["hp"],
-                    observed_second=(state["step"] + 1) * 5 if observation_second is None else observation_second)
+                    observed_second=next_step(state) * STEP_SECONDS if observation_second is None else observation_second)
         state["visible"][side] = seen
+
+
+def encounter_target(state: dict, unit: dict, geometry):
+    """移动遇敌先停后打：取步初冻结可见集合中最近的合法目标；无弹停不住，冷却只影响开火时机。"""
+    from backend.fivepoint_geometry import distance
+    if state['frozen'].get('encounter_rule') not in (ENCOUNTER_RULE, ENCOUNTER_RULE_MINUTE) or unit['ammo'] < 1:
+        return None
+    targets = [target for target in state['units']
+               if target['side'] != unit['side'] and alive(target)
+               and target['unit_id'] in state['visible'][unit['side']]
+               and geometry.can_fire(unit, target)]
+    return min(targets, key=lambda target: distance(unit['position']['xy'], target['position']['xy'])) if targets else None
+
+
+def _fire_reach(target) -> Fraction:
+    return Fraction(800) if target['unit_type'] == 'recon' and target.get('flight') != 'docked' else Fraction(600)
+
+
+def _probe(unit, xy, geometry):
+    """在给定米制坐标构造射手副本，供路线扫掠的 can_fire 判定使用。"""
+    layer = geometry.layer_at(tuple(float(number(value)) for value in xy)) if hasattr(geometry, 'layer_at') else unit['position']['layer']
+    probe = deepcopy(unit)
+    probe['position'] = dict(xy=[str(number(value)) for value in xy], layer=layer)
+    return probe
+
+
+def _fire_entry(geometry, unit, start, end, walked, target):
+    """在直线子段 [start,end]（长度 walked 米）内返回首次进入目标射程的行进距离；无则 None。
+
+    先用粗扫描定位首个可开火采样，再在其与前一个不可开火采样之间二分逼近，
+    得到单位首次满足遭遇条件（可见且可开火）的精确时刻位置。
+    """
+    if unit['unit_type'] != 'ground':
+        return None
+
+    def at(distance):
+        ratio = float(distance / walked) if walked else 0
+        xy = tuple(first + (last - first) * ratio for first, last in zip(start, end))
+        return _probe(unit, xy, geometry)
+
+    if geometry.can_fire(at(Fraction(0)), target):
+        return Fraction(0)
+    last_false = Fraction(0)
+    first_true = None
+    for index in range(1, 13):
+        distance = walked * Fraction(index, 12)
+        if geometry.can_fire(at(distance), target):
+            first_true = distance
+            break
+        last_false = distance
+    if first_true is None:
+        return None
+    low, high = last_false, first_true
+    for _ in range(24):
+        middle = (low + high) / 2
+        if geometry.can_fire(at(middle), target):
+            high = middle
+        else:
+            low = middle
+    return high
+
+
+def _walk_to(geometry, unit, segments, distance, layer):
+    """沿已验证路线走到 distance 米，返回 (position, energy, seconds) 精确分数。"""
+    from backend.fivepoint_parameters import segment_cost
+    remaining = distance
+    position = tuple(float(number(value)) for value in unit['position']['xy'])
+    consumed = Fraction(0)
+    elapsed = Fraction(0)
+    for segment in segments:
+        length = number(segment['length'])
+        if remaining <= 0:
+            break
+        if length <= 0:
+            continue
+        step = min(remaining, length)
+        ratio = float(step / length) if length else 0
+        start = tuple(float(number(value)) for value in segment['start'])
+        end = tuple(float(number(value)) for value in segment['end'])
+        position = tuple(first + (last - first) * ratio for first, last in zip(start, end))
+        cost = segment_cost(unit['unit_type'], segment['terrain'], step, segment['longitudinal'], segment['cross'])
+        consumed += cost['energy']
+        elapsed += cost['seconds']
+        remaining -= step
+    snapped = tuple(round(value, 3) for value in position)
+    surface = geometry.layer_at(snapped) if hasattr(geometry, 'layer_at') else layer
+    return dict(xy=[str(number(value)) for value in snapped], layer=surface), consumed, elapsed
+
+
+def _move_segments(geometry, unit, destination):
+    """返回从当前位置到目标的已验证路线段；仅测试平面退化为直线段。"""
+    from backend.fivepoint_geometry import distance
+    start = tuple(float(number(value)) for value in unit['position']['xy'])
+    end = tuple(float(number(value)) for value in destination['xy'])
+    route = getattr(geometry, 'route', None)
+    if route is not None:
+        segments = route(start, end, unit['unit_type'], unit['side'])
+        if segments:
+            return segments
+    return [dict(start=start, end=end, length=str(distance(start, end)), terrain='road', longitudinal='0', cross='0')]
+
+
+def _walked_distance(geometry, unit, destination, seconds, available_energy, reserve_factor):
+    """返回本步已验证路线段与可行走距离（含路线游标携带秒数），与 move 同口径。"""
+    from backend.fivepoint_routes import integrate
+    segments = _move_segments(geometry, unit, destination)
+    signature = json.dumps(dict(xy=[str(number(value)) for value in destination['xy']], layer=destination['layer']), sort_keys=True)
+    previous = unit.get('route_remainder', '0')
+    previous = json.loads(previous) if isinstance(previous, str) and previous.startswith('{') else {}
+    carry = number(previous.get('seconds', 0)) if previous.get('destination') == signature else Fraction(0)
+    budget = integrate(unit['unit_type'], segments, number(seconds) + carry, available_energy, reserve_factor)
+    return segments, budget['distance']
+
+
+def encounter_stop(geometry, unit, destination, segments, walked_distance, targets):
+    """沿本步行走前缀，返回首次进入任一目标射程的截停点；无相遇返回 None。
+
+    返回 (position, energy, target_id, second_offset)：
+    - position/energy 为走到截停点的规则坐标与基础能耗；
+    - target_id 为首个触发条件的目标；
+    - second_offset 为从本步起点到截停点的游戏秒数。
+    """
+    if not targets or walked_distance <= 0:
+        return None
+    layer = destination['layer']
+    accumulated = Fraction(0)
+    remaining = walked_distance
+    for segment in segments:
+        length = number(segment['length'])
+        if remaining <= 0:
+            break
+        if length <= 0:
+            continue
+        walked = min(remaining, length)
+        start = tuple(float(number(value)) for value in segment['start'])
+        full_end = tuple(float(number(value)) for value in segment['end'])
+        ratio = float(walked / length)
+        end = tuple(first + (last - first) * ratio for first, last in zip(start, full_end))
+        entry = None
+        for target in targets:
+            distance_in = _fire_entry(geometry, unit, start, end, walked, target)
+            if distance_in is not None and (entry is None or distance_in < entry[0]):
+                entry = (distance_in, target['unit_id'])
+        if entry is not None:
+            stop_distance = accumulated + entry[0]
+            position, energy, seconds = _walk_to(geometry, unit, segments, stop_distance, layer)
+            return position, energy, entry[1], seconds
+        accumulated += walked
+        remaining -= walked
+    return None
 
 
 def select_target(state: dict, unit: dict, order: dict, geometry):
@@ -394,7 +562,7 @@ def select_target(state: dict, unit: dict, order: dict, geometry):
             if (target['position']['layer'] != area['center']['layer']
                     or distance(target['position']['xy'], area['center']['xy']) > number(area['radius'])):
                 continue
-        elif target['unit_id'] != order.get('target_id'):
+        elif 'target_id' in order and target['unit_id'] != order['target_id']:
             continue
         if geometry.can_fire(unit, target):
             candidates.append((distance(unit['position']['xy'], target['position']['xy']), number(target['hp']),
@@ -405,13 +573,19 @@ def select_target(state: dict, unit: dict, order: dict, geometry):
     return chosen[4], (chosen[3] + 1) % len(enemies)
 
 
-def attacks(state: dict, geometry, orders: dict, moved: set, costs: dict, initially_active: set, receivers: set) -> None:
+def attacks(state: dict, geometry, orders: dict, moved: set, costs: dict, initially_active: set, receivers: set, halted=()) -> None:
     """统一冻结合法攻击并扣弹，然后同步伤害，允许双方互毁。"""
     units = {unit["unit_id"]: unit for unit in state["units"]}
     damage = {}
-    boundary = (state["step"] + 1) * 5
-    for identity in sorted(orders):
-        order, unit = orders[identity], units[identity]
+    shots = []
+    state["step_shots"] = shots
+    boundary = next_step(state) * STEP_SECONDS
+    effective = dict(orders)
+    for identity in halted:
+        if effective.get(identity, {}).get("action") in ("move", "move_attack"):
+            effective[identity] = dict(action="attack")
+    for identity in sorted(effective):
+        order, unit = effective[identity], units[identity]
         if (order["action"] not in ("attack", "move_attack") or not alive(unit)
                 or identity not in initially_active or identity in receivers or unit["ammo"] < 1
                 or unit["next_fire"] > boundary):
@@ -427,12 +601,18 @@ def attacks(state: dict, geometry, orders: dict, moved: set, costs: dict, initia
         unit.update(next_fire=boundary + 10, last_fire=boundary)
         if 'target_area' in order:
             unit['target_cursor'] = next_cursor
-        damage[target["unit_id"]] = damage.get(target["unit_id"], Fraction(0)) + (Fraction(48, 5) if identity in moved else 16)
+        amount = Fraction(48, 5) if identity in moved else 16
+        damage[target["unit_id"]] = damage.get(target["unit_id"], Fraction(0)) + amount
+        shots.append(dict(source_id=identity, target_id=target["unit_id"], amount=amount, ammo_after=unit["ammo"],
+                          target_docked=target["flight"] == "docked",
+                          witnessed_by_target=identity in state["visible"][target["side"]]))
         state["events"].append(dict(kind="shot", unit_id=identity, target_id=target["unit_id"], second=boundary))
     for identity, amount in damage.items():
         unit = units[identity]
         unit["hp"] = str(max(Fraction(0), number(unit["hp"]) - amount))
         unit["last_damage"] = boundary
+    for shot in shots:
+        shot["hp_after"] = units[shot["target_id"]]["hp"]
     for identity in damage:
         unit = units[identity]
         if number(unit["hp"]) == 0:
@@ -467,7 +647,7 @@ def camp_targets(unit: dict, order: dict) -> dict:
 def services(state: dict, geometry, orders: dict, moved: set, initially_active: set, transitioning: dict) -> None:
     """先处理已锁定野外请求，再按全方公共队列核销兵营库存。"""
     units = {unit["unit_id"]: unit for unit in state["units"]}
-    boundary = (state["step"] + 1) * 5
+    boundary = next_step(state) * STEP_SECONDS
     def stopped(unit):
         return alive(unit) and unit["unit_id"] not in moved and unit["unit_id"] not in transitioning and (
             unit["unit_type"] != "recon" or unit["flight"] == "docked")
@@ -481,7 +661,7 @@ def services(state: dict, geometry, orders: dict, moved: set, initially_active: 
             continue
         category = order["category"]
         request = number(order["amount"]) if "amount" in order else max(Fraction(0), number(order["balance"]) - number(target[category]))
-        delivered = transfer(state, source, target, category, 2, request)
+        delivered = transfer(state, source, target, category, 2 * step_span(state), request)
         if "amount" in order:
             order["amount"] = str(request - delivered)
         maximum = 100 if category == "energy" else UNIT_PROFILES[target["unit_type"]][category]
@@ -524,7 +704,7 @@ def services(state: dict, geometry, orders: dict, moved: set, initially_active: 
                     if account not in targets:
                         continue
                     maximum = number(targets[account])
-                amount = min(number(public[category]), max(Fraction(0), maximum - number(holder[key])), Fraction(limit))
+                amount = min(number(public[category]), max(Fraction(0), maximum - number(holder[key])), Fraction(limit) * step_span(state))
                 public[category] = str(number(public[category]) - amount)
                 holder[key] = int(number(holder[key]) + amount) if account == "ammo" else str(number(holder[key]) + amount)
                 delivered_total += amount
@@ -572,6 +752,8 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
         result["processed_steps"].append(dict(request_id=request_id, expected_step=expected_step))
         return result
     from backend import fivepoint_tasks
+    span = step_span(result)
+    seconds = STEP_SECONDS * span
     active_tasks = fivepoint_tasks.prepare(result, geometry)
     service_returns = {task['unit_id'] for tasks in result.get('tasks', {}).values() for task in tasks
                        if task['status'] == 'running' and 'active_branch' in task}
@@ -580,7 +762,7 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
     before = point_snapshot(result, geometry, initially_active)
     receivers = {order["target_id"] for order in orders.values() if order["action"] == "service"}
     receivers.update(identity for identity, order in orders.items() if order["action"] == "camp")
-    moved, costs, transitioning = set(), {}, {}
+    moved, costs, transitioning, halted = set(), {}, {}, set()
     movement_basis = deepcopy(result["units"])
     private_views = {side: project(result, side) for side in SIDES}
     for unit in result["units"]:
@@ -596,7 +778,7 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
                 spend(result, unit, "energy", Fraction(7, 6))
                 unit["flight"] = "taking_off" if action == "takeoff" else "landing"
             elif unit["flight"] == "airborne":
-                spend(result, unit, "energy", min(number(unit["energy"]), Fraction(1, 6)))
+                spend(result, unit, "energy", min(number(unit["energy"]), Fraction(span, 6)))
                 if number(unit["energy"]) == 0:
                     retire(result, unit, "power_failure")
         can_move = (identity in initially_active and alive(unit) and identity not in receivers
@@ -604,6 +786,10 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
                     and (unit["unit_type"] != "recon" or unit["flight"] == "airborne")
                     and (action != "move_attack" or unit["ammo"] > 0))
         if action in ("move", "move_attack") and can_move:
+            if action == "move" and encounter_target(result, unit, geometry) is not None:
+                unit['route_remainder'] = '0'
+                halted.add(identity)
+                continue
             reserve = Fraction(5, 4) if action == "move_attack" else Fraction(1)
             service_cost = geometry.service_energy_cost(deepcopy(unit), deepcopy(private_views[unit['side']]))
             trigger = None if service_cost is None else max(Fraction(30), number(service_cost) + 10)
@@ -613,11 +799,29 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
             if returning:
                 budget = max(Fraction(0), number(unit['energy']) - 10)
             unit['energy_guard'] = dict(reason='service_cost_unknown' if trigger is None else 'low_energy' if not budget else 'ready',
-                                        trigger=encode(trigger), second=(result['step'] + 1) * 5)
+                                        trigger=encode(trigger), second=next_step(result) * STEP_SECONDS)
             if not budget:
                 unit['route_remainder'] = '0'
                 continue
-            movement = geometry.move(deepcopy(unit), order["destination"], 5, budget, reserve, movement_basis)
+            if action == "move" and unit["unit_type"] == "ground" and unit["ammo"] > 0 \
+                    and result['frozen'].get('encounter_rule') == ENCOUNTER_RULE_MINUTE:
+                # 不限于步初可见集：can_fire 同时含射程与 _ray 弹道，且可打必然可观察，
+                # 故对全部存活敌人扫掠，覆盖途中遮挡解除而首次可打的目标。
+                targets = [target for target in result['units']
+                           if target['side'] != unit['side'] and alive(target)]
+                segments, walked = _walked_distance(geometry, unit, order["destination"], seconds, budget, reserve)
+                stop = encounter_stop(geometry, unit, order["destination"], segments, walked, targets)
+                if stop is not None:
+                    position, stop_cost, target_id, seconds_offset = stop
+                    unit['position'] = deepcopy(position)
+                    unit['route_remainder'] = '0'
+                    costs[identity] = stop_cost
+                    spend(result, unit, "energy", stop_cost)
+                    halted.add(identity)
+                    result['events'].append(dict(kind='encounter_halt', unit_id=identity, target_id=target_id,
+                                                second=float(number(result['step'] * 5) + seconds_offset)))
+                    continue
+            movement = geometry.move(deepcopy(unit), order["destination"], seconds, budget, reserve, movement_basis)
             cost = number(movement["energy"])
             require(0 <= cost * reserve <= budget, "MOVEMENT_BUDGET", "路线执行超过预留能源")
             route_service_cost = geometry.movement_service_energy_cost(deepcopy(unit), deepcopy(movement), deepcopy(private_views[unit['side']]))
@@ -643,9 +847,10 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
                 retire(result, unit, "power_failure")
         else:
             unit["route_remainder"] = "0"
+    result["step_halts"] = sorted(halted)
     snapshot = point_snapshot(result, geometry, initially_active)
     update_observation(result, geometry, initially_active, transitioning)
-    attacks(result, geometry, orders, moved, costs, initially_active, receivers)
+    attacks(result, geometry, orders, moved, costs, initially_active, receivers, halted)
     # 伤害前已经取得的历史记录保留；唯一观察来源死亡后不再维持当前可见资格。
     for side in SIDES:
         observers = [unit for unit in result['units'] if unit['side'] == side and alive(unit)
@@ -666,7 +871,7 @@ def advance(state: dict, geometry, expected_step: int, request_id: str) -> dict:
             destination = transitioning[identity]
             unit["flight"] = destination if destination == "airborne" or geometry.can_dock(unit, result["units"]) else "airborne"
     fivepoint_tasks.finish(result, active_tasks, initially_active, transitioning)
-    result["step"] += 1
+    result["step"] += span
     result["processed_steps"].append(dict(request_id=request_id, expected_step=expected_step))
     if result["step"] % 12 == 0:
         result["phase"] = "planning"

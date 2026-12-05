@@ -1,6 +1,7 @@
 """青岚三兵种移动测试：版本化通行、模式、分段成本与部署试走。"""
 
 import base64
+from bisect import bisect_left
 from copy import deepcopy
 from functools import lru_cache
 import hashlib
@@ -11,11 +12,14 @@ from pathlib import Path
 import zlib
 
 from backend.demo_domain import require, reset_plan
-from backend.runtime import sha256
+from backend.fivepoint_parameters import UNIT_PROFILES
+from backend.fivepoint_route_graph import road_grade_delta
+from backend.runtime import ServiceError, sha256
 from backend import spatial
 
 FOLDER = Path(__file__).parent
 MAX_GRID_VISITS = 6000
+ROAD_INDEX_CELL = 128
 
 
 def is_garrisoned(state, unit):
@@ -38,6 +42,14 @@ def navigation():
     grid = zlib.decompress(base64.b64decode(data.pop('grid_zlib_base64')))
     require(len(grid) == data['columns'] * data['rows'] and hashlib.sha256(grid).hexdigest() == data['grid_sha256'],
             'MOVEMENT_MAP_INVALID', '移动测试地图完整性检查失败')
+    if 'road_access_sha256' in data:
+        road_access = spatial.MAP_PATH.with_name('road-access.json')
+        require(road_access.is_file() and data['road_access_sha256'] == hashlib.sha256(road_access.read_bytes()).hexdigest(),
+                'MOVEMENT_MAP_STALE', '移动测试路网与设施接入或短桥配置不一致')
+    if 'road_passages' in data:
+        from backend.fivepoint_map_release import status
+        if status().get('map_hash') != data.get('road_passage_map_hash'):
+            data.pop('road_passages')
     return data, grid
 
 
@@ -58,9 +70,64 @@ class Navigator:
         self.radius = self.parameters['radius_m'] + self.rules['safety_margin_m']
         self.cache = {}
         self.heights = {}
+        self.grade_offsets = {(horizontal, depth): offset for horizontal, depth, offset in self.meta.get('grade_offsets', ())}
+        if self.grade_offsets:
+            self.step_x = self.data['width'] / (self.data['heightColumns'] - 1)
+            self.step_z = self.data['length'] / (self.data['heightRows'] - 1)
+        self.crossings = []
+        for crossing in self.meta.get('short_crossings', ()):
+            origin, end = crossing['start'], crossing['end']
+            length = math.dist(origin, end)
+            axis = tuple((last - first) / length for first, last in zip(origin, end))
+            self.crossings.append((origin, axis, length, crossing['width'] / 2, crossing['height'],
+                                   crossing.get('end_height', crossing['height'])))
         self.allowed_terrain = {index for index, name in enumerate(self.meta['terrain_names'])
                                 if name in self.rules['terrain_factors'].get(self.kind, {})}
         self.camps = [(camp, spatial.meters(camp['position'])) for camp in state['camps'] if camp.get('position')]
+        self.proven_roads = {}
+        if self.kind != 'recon' and self.radius <= UNIT_PROFILES[self.kind]['radius'] + 1:
+            self._index_published_roads()
+
+    def _index_published_roads(self):
+        """为空间邻域索引已通过对应兵种扫掠检查的有限道路。"""
+        proofs = self.meta.get('road_passages')
+        if not proofs:
+            return
+        nodes = {node['id']: tuple(node['xy']) for node in self.meta['road_nodes']}
+        for road in self.meta['roads']:
+            proof = proofs.get(road['id'])
+            if not proof or self.kind not in proof['kinds'] or road['width'] < 2 * self.radius:
+                continue
+            start, end = (nodes[road[key]] for key in ('startId', 'endId'))
+            direction = tuple(last - first for first, last in zip(start, end))
+            length = math.hypot(*direction)
+            span = (start, direction, length ** 2, tuple(record[0] for record in proof['records']), proof['records'])
+            count = max(1, math.ceil(length / (ROAD_INDEX_CELL / 2)))
+            cells = set()
+            for index in range(count):
+                bounds = [((origin + delta * index / count), (origin + delta * (index + 1) / count))
+                          for origin, delta in zip(start, direction)]
+                columns, rows = [range(math.floor((min(pair) - .00001) / ROAD_INDEX_CELL),
+                                       math.floor((max(pair) + .00001) / ROAD_INDEX_CELL) + 1)
+                                 for pair in bounds]
+                cells.update((column, row) for column in columns for row in rows)
+            for cell in cells:
+                self.proven_roads.setdefault(cell, []).append(span)
+
+    def _proven_road(self, start, end):
+        """精确匹配预验收道路中心线的连续子段，其他点仍由原网格判定。"""
+        cell = tuple(math.floor(value / ROAD_INDEX_CELL) for value in start)
+        for origin, direction, squared, limits, records in self.proven_roads.get(cell, ()):
+            points = []
+            for point in (start, end):
+                offset = tuple(value - reference for value, reference in zip(point, origin))
+                ratio = max(0., min(1., sum(value * axis for value, axis in zip(offset, direction)) / squared))
+                if math.hypot(*(value - axis * ratio for value, axis in zip(offset, direction))) > 1e-5:
+                    break
+                points.append(ratio)
+            if len(points) == 2:
+                return points[0], points[1], limits, records
+        return None
 
     def terrain(self, point):
         """查询显式测试地表，越界返回未知。"""
@@ -91,6 +158,8 @@ class Navigator:
                 if inside:
                     return False
             return True
+        if self.proven_roads and self._proven_road(point, point):
+            return self._clear_camps(point)
         point_x, point_z = point
         column, row = int(point_x/self.cell), int(point_z/self.cell)
         radius_squared = self.radius*self.radius
@@ -105,6 +174,10 @@ class Navigator:
                 nearest_z = max(top, min(point_z, top+self.cell))
                 if (point_x-nearest_x)**2+(point_z-nearest_z)**2 < radius_squared:
                     return False
+        return self._clear_camps(point)
+
+    def _clear_camps(self, point):
+        """检查本局动态兵营，发布道路只复用静态通行证据。"""
         for camp, center in self.camps:
             extent = camp.get('half_extent_m', 30)
             # 本单位兵营保留从中心到前方出入口的测试通道，其他占地始终阻挡。
@@ -115,9 +188,12 @@ class Navigator:
         return True
 
     def grade(self, start, end):
-        """桥面按独立层取平面坡度，地面按冻结高程检查局部坡度。"""
+        """原三座平桥沿用独立层，新桥按两端高程记录实际坡度。"""
         if self.terrain(start) == 'bridge' or self.terrain(end) == 'bridge':
-            return 0
+            if not any(spatial.segment_distance(start, origin, tuple(value + length * direction for value, direction in zip(origin, axis))) <= half_width
+                       or spatial.segment_distance(end, origin, tuple(value + length * direction for value, direction in zip(origin, axis))) <= half_width
+                       for origin, axis, length, half_width, _, _ in self.crossings):
+                return 0
         length = math.dist(start, end)
         return abs(self.height(end)-self.height(start))/length if length else 0
 
@@ -125,7 +201,19 @@ class Navigator:
         """在单次规划中复用道路与网格相同采样点的冻结高程。"""
         key = tuple(point)
         if key not in self.heights:
-            self.heights[key] = spatial.height(self.data, point)
+            altitude = spatial.height(self.data, point)
+            for origin, axis, length, half_width, deck_height, end_height in self.crossings:
+                offset_x, offset_z = (value - start for value, start in zip(point, origin))
+                along = offset_x * axis[0] + offset_z * axis[1]
+                across = abs(offset_z * axis[0] - offset_x * axis[1])
+                distance = max(-along, along - length, across - half_width, 0)
+                if distance < 100:
+                    deck_height += (end_height - deck_height) * max(0, min(1, along / length))
+                    altitude += (deck_height - altitude) * (1 - distance / 100)
+                    break
+            if self.grade_offsets:
+                altitude += road_grade_delta(point, self.grade_offsets, self.step_x, self.step_z)
+            self.heights[key] = altitude
         return self.heights[key]
 
     def segment(self, start, end, cost_only=False):
@@ -135,14 +223,24 @@ class Navigator:
         pieces = [] if not cost_only else None
         total_time = 0.0
         previous = tuple(start)
+        start_x, start_z = previous
+        delta_x, delta_z = end[0] - start_x, end[1] - start_z
+        proof = self._proven_road(start, end) if self.proven_roads else None
         for index in range(1, count+1):
-            point = tuple(start[axis]+(end[axis]-start[axis])*index/count for axis in (0, 1))
-            middle = tuple((previous[axis]+point[axis])/2 for axis in (0, 1))
-            if not self.clear(point) or not self.clear(middle):
-                return None
-            terrain = 'air' if self.kind == 'recon' else self.terrain(middle)
+            point = (start_x + delta_x*index/count, start_z + delta_z*index/count)
+            middle = ((previous[0]+point[0])/2, (previous[1]+point[1])/2)
+            if proof is not None:
+                if not self._clear_camps(point) or not self._clear_camps(middle):
+                    return None
+                first, last, limits, records = proof
+                ratio = first + (last - first) * (index - .5) / count
+                _, terrain, grade = records[bisect_left(limits, ratio)]
+            else:
+                if not self.clear(point) or not self.clear(middle):
+                    return None
+                terrain = 'air' if self.kind == 'recon' else self.terrain(middle)
+                grade = 0 if self.kind == 'recon' else self.grade(previous, point)
             factor = 1 if self.kind == 'recon' else self.rules['terrain_factors'][self.kind].get(terrain, 0)
-            grade = 0 if self.kind == 'recon' else self.grade(previous, point)
             slope = 1 if grade <= .10 else (.85 if self.kind == 'ground' else .70) if grade <= .20 else .60 if self.kind == 'ground' and grade <= .35 else 0
             if not factor or not slope:
                 return None
@@ -173,12 +271,27 @@ class Navigator:
         return total_time
 
     def grid_path(self, start, end):
-        """在有界局部搜索中按通行时间寻路，不以直线代替搜索失败。"""
+        """准备阶段试走耗尽常规搜索预算时，优先尝试靠近终点的网格。"""
+        @lru_cache(maxsize=None)
+        def edge_time(first, last):
+            """在本次搜索及重试中复用同向路段的通行结果，包括不可通过的路段。"""
+            return self.segment(first, last, cost_only=True)
+
+        try:
+            return self._search_grid(start, end, edge_time, heuristic_weight=1)
+        except ServiceError as error:
+            if error.code != 'ROUTE_SEARCH_LIMIT' or self.state['lifecycle']['phase'] != 'preparing':
+                raise
+        return self._search_grid(start, end, edge_time, heuristic_weight=2)
+
+    def _search_grid(self, start, end, edge_time, heuristic_weight):
+        """限制每次搜索的展开数量，所有候选边都使用同一套通行与耗时检查。"""
         origin = (int(start[0]/self.cell), int(start[1]/self.cell))
         destination = (int(end[0]/self.cell), int(end[1]/self.cell))
         center = lambda item: ((item[0]+.5)*self.cell, (item[1]+.5)*self.cell)
         queue = [(0, origin)]
         costs, parents, closed = {origin: 0}, {}, set()
+        top_speed = self.parameters['speed_m_per_step'] * max(self.rules['terrain_factors'][self.kind].values())
         while queue:
             _, current = heapq.heappop(queue)
             if current in closed:
@@ -186,29 +299,35 @@ class Navigator:
             if current == destination:
                 chain = [tuple(end)]
                 while current != origin:
-                    chain.append(center(current)); current = parents[current]
+                    current = parents[current]
+                    if current != origin:
+                        chain.append(center(current))
                 chain.append(tuple(start)); chain.reverse()
                 if self.segments(chain) is not None:
                     return chain
                 return None
             closed.add(current)
             require(len(closed) <= MAX_GRID_VISITS, 'ROUTE_SEARCH_LIMIT', '单次移动超出局部搜索范围，请缩短目标距离或添加途经点分段测试')
+            start_point = tuple(start) if current == origin else center(current)
             for dx, dz in ((-1,0),(0,-1),(0,1),(1,0),(-1,-1),(-1,1),(1,-1),(1,1)):
                 next_cell = (current[0]+dx, current[1]+dz)
                 if next_cell in closed or not (0 <= next_cell[0] < self.columns and 0 <= next_cell[1] < self.rows):
                     continue
-                start_point = tuple(start) if current == origin else center(current)
                 end_point = tuple(end) if next_cell == destination else center(next_cell)
-                segment_time = self.segment(start_point, end_point, cost_only=True)
+                known_cost = costs.get(next_cell, math.inf)
+                # 即使按最快地表行驶也无法改善已有代价时，跳过这一条边的采样。
+                if costs[current] + math.dist(start_point, end_point) / top_speed >= known_cost + 1e-12:
+                    continue
+                segment_time = edge_time(start_point, end_point)
                 if segment_time is None:
                     continue
                 candidate = costs[current]+segment_time
-                if candidate+1e-12 >= costs.get(next_cell, math.inf):
+                if candidate+1e-12 >= known_cost:
                     continue
                 costs[next_cell], parents[next_cell] = candidate, current
-                # 局部网格只用于普通移动，最快地表系数为 1；该下界保持可采纳并减少无关扩展。
+                # 权重只影响候选节点的展开顺序，已走过的路段始终按实际耗时计费。
                 heuristic = math.dist(end_point, end)/self.parameters['speed_m_per_step']
-                heapq.heappush(queue, (candidate+heuristic, next_cell))
+                heapq.heappush(queue, (candidate+heuristic_weight*heuristic, next_cell))
         return None
 
     def segments(self, points):
@@ -242,10 +361,12 @@ class Navigator:
 
     def road_path(self, start, end, required=True):
         """通过道路边投影接入道路图，校验桥梁和两端完整接入段。"""
-        nodes = {node['id']:(node['x'],node['z']) for node in self.data['nodes']}
+        nodes = {node['id']: (node['x'], node['z']) for node in self.data['nodes']}
+        if 'road_nodes' in self.meta:
+            nodes = {node['id']: tuple(node['xy']) for node in self.meta['road_nodes']}
         graph = {key:[] for key in nodes}
         candidates = [[], []]
-        for road in self.data['roads']:
+        for road in self.meta.get('roads', self.data['roads']):
             first, last = nodes[road['startId']], nodes[road['endId']]
             if road['width'] < 2*self.radius:
                 continue
@@ -333,7 +454,7 @@ def plan(state, unit, target, mode='move', waypoints=None):
         else:
             # 比较可验证直达与道路路线；缺少可用候选时执行完整局部搜索。
             direct = navigator.segment(origin,destination)
-            road = navigator.road_path(origin,destination,required=False) if math.dist(origin,destination)>150 else None
+            road = navigator.road_path(origin, destination, required=False) if direct is None or math.dist(origin, destination) > 150 else None
             candidates = ([([origin,destination],direct)] if direct is not None else [])
             if road is not None:
                 candidates.append((road,navigator.segments(road)))
@@ -436,6 +557,36 @@ def advance_unit(state, unit, active, deployment=False, distance_limit=None, tim
         active['status']='moving'; unit['status']='部署试走中' if deployment else '沿规则路线移动'
     if deployment:
         unit['movement_test_steps']=unit.get('movement_test_steps',0)+1
+
+
+def transfer_test_energy(state, actor, source_id, target_id):
+    """在开局准备的原单位之间交接一笔部署试走能源。"""
+    require(state['lifecycle']['phase'] == 'preparing', 'PHASE_CONFLICT', '只能在开局准备阶段交接测试能源')
+    require(actor in ('red', 'blue'), 'SIDE_REQUIRED', '请使用红方或蓝方席位', 403)
+    require(source_id != target_id, 'TEST_TRANSFER_SAME_UNIT', '请为供方和接收方选择不同单位', 422)
+    own = {unit['unit_id']: unit for unit in state['units'] if unit['side'] == actor}
+    source, target = own.get(source_id), own.get(target_id)
+    require(source is not None and target is not None, 'UNIT_NOT_FOUND', '单位不存在或无权操作', 404)
+    require(source['unit_type'] == 'support', 'TEST_TRANSFER_SUPPORT_REQUIRED', '供方必须是本方保障车', 422)
+    for unit in (source, target):
+        require(unit.get('position') and unit.get('durability', 0) > 0 and unit.get('energy') is not None
+                and not is_garrisoned(state, unit), 'TEST_TRANSFER_UNIT_UNAVAILABLE', '双方单位须已经部署在地图上')
+    require(not any(route['unit_id'] in (source_id, target_id) and route['status'] in ('queued', 'moving', 'waiting')
+                    for route in state['routes']), 'TEST_TRANSFER_UNITS_MOVING', '请先停止双方的部署试走')
+
+    source_before = source.get('movement_test_energy', source['energy'])
+    target_before = target.get('movement_test_energy', target['energy'])
+    space = round(max(0, target['energy'] - target_before), 6)
+    require(space > 0, 'TEST_TRANSFER_TARGET_FULL', '接收单位的测试能源已满，可先用兵种移动测试消耗一部分')
+    amount = round(min(source_before, space), 6)
+    require(amount > 0, 'TEST_TRANSFER_EMPTY_SOURCE', '保障车的测试能源已耗尽')
+    source_after = round(source_before - amount, 6)
+    target_after = round(target_before + amount, 6)
+    source['movement_test_energy'] = source_after
+    target['movement_test_energy'] = target_after
+    return dict(source_id=source_id, target_id=target_id, amount=amount,
+                source_before=source_before, source_after=source_after,
+                target_before=target_before, target_after=target_after)
 
 
 def order(state, actor, payload, formation_member_ids=None):

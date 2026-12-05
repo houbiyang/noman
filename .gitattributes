@@ -22,3 +22,21 @@
 /backend/migrations/012_manual_battle_commands.sql -text
 # 接坡补丁使用固定摘要，保留原始字节。
 /unity-client/Assets/Sandbox/Maps/QinglanValley/bridge-approaches.patch.json -text
+
+# 五点地图发布摘要绑定规则源码和地图文件的原始字节。
+/unity-client/Assets/Sandbox/Resources/Maps/QinglanValley/capture-points.json -text
+/unity-client/Assets/Sandbox/Resources/Maps/QinglanValley/road-access.json -text
+/backend/fivepoint-map.json -text
+/backend/fivepoint-navigation.json -text
+/backend/fivepoint-access-repair.json -text
+/backend/fivepoint_map_release.py -text
+/backend/fivepoint_map_runtime.py -text
+/backend/fivepoint_surfaces.py -text
+/backend/fivepoint_parameters.py -text
+/backend/fivepoint_clock.py -text
+/backend/fivepoint_routes.py -text
+/backend/fivepoint_engine.py -text
+/backend/fivepoint_navigation_repair.py -text
+/backend/fivepoint_route_graph.py -text
+/knowledge/qinglan-fivepoint-custom-v1.1/*.txt -text
+/knowledge/qinglan-fivepoint-custom-v1.1/manifest.json -text

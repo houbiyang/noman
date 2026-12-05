@@ -12,7 +12,6 @@ namespace Qiongtu.Sandbox
         private const float ReportMouseWheelScrollSize = 10f;
         private string historyFilter = "全部记录", historySearch = "", resultMessage = "";
         private int resultScenario;
-        private bool archiveNameExpanded;
         private static readonly string[] ResultChoices = { "当前对局", "规则预演 · 7:9", "规则预演 · 平局 9:9", "规则预演 · 40分钟未结束" };
 
         private DropdownField ReportSelect(VisualElement parent, string label, string name, string[] choices, string value, Action<string> changed)
@@ -20,16 +19,6 @@ namespace Qiongtu.Sandbox
             var field = new DropdownField(label, new List<string>(choices), Array.IndexOf(choices, value)) { name = name };
             field.AddToClassList("settings-field"); field.AddToClassList("report-select");
             field.RegisterValueChangedCallback(evt => changed(evt.newValue)); parent.Add(field); return field;
-        }
-
-        private void BuildArchiveName(VisualElement parent, string fieldName)
-        {
-            var options = new Foldout { text = "自定义档案名称（可选）", value = archiveNameExpanded, name = "archiveNameOptions" };
-            options.AddToClassList("settings-details");
-            options.RegisterValueChangedCallback(evt => archiveNameExpanded = evt.newValue);
-            var name = new TextField { value = historyName, maxLength = 80, name = fieldName, label = "留空则自动命名" };
-            name.AddToClassList("settings-field"); name.RegisterValueChangedCallback(evt => historyName = evt.newValue);
-            options.Add(name); parent.Add(options);
         }
 
         /// <summary>历史和结果共用设置面板，不另建全屏工作区，不覆盖未保存的草稿。</summary>
@@ -67,15 +56,8 @@ namespace Qiongtu.Sandbox
         {
             if (serverMode)
             {
-                var switcher = SettingsGroup(settingsContent, "report-toolbar");
-                ReportSelect(switcher, "档案来源", "historySource", new[] { "服务端历史", "本机 / 规则预演档案" },
-                    showLocalReportHistory ? "本机 / 规则预演档案" : "服务端历史", value => {
-                        showLocalReportHistory = value != "服务端历史"; historyPage = 0;
-                        selectedHistory = null; serverHistoryDetail = null;
-                        if (!showLocalReportHistory) serverHistoryOwner = null;
-                        RenderSettingsSection();
-                    });
-                if (!showLocalReportHistory) { BuildServerHistoryReport(); return; }
+                BuildServerHistoryReport();
+                return;
             }
             ReportHeading("穹图 / 席位档案", "历史记录", "历史记录 · 查阅席位档案与关键节点，保留每一次观察。历史不是录像或可恢复的仿真快照。");
             var all = History.ReadAll(out string warning);
@@ -83,6 +65,14 @@ namespace Qiongtu.Sandbox
             var overview = SettingsGroup(settingsContent, "report-overview");
             SummaryCard(overview, "档案总数", visible.Length + " 份", "本机保存 · 最新记录在前");
             SummaryCard(overview, "已结束 / 进行中", visible.Count(ArchiveEnded) + " / " + visible.Count(entry => !ArchiveEnded(entry)), "规则预演单独标记 · 不冒充真实战果");
+            if (!serverMode)
+            {
+                var actions = SettingsGroup(settingsContent, "report-toolbar");
+                AddButton(actions, "归档当前对局", () => {
+                    if (SaveCurrentHistory(false, out historyMessage)) historyPage = 0;
+                    RenderSettingsSection();
+                }, "report-primary").name = "archiveCurrentMatch";
+            }
             if (historyMessage.Length > 0) AddText(settingsContent, historyMessage, "report-notice");
             if (warning.Length > 0) AddText(settingsContent, warning, "report-notice");
             var table = ReportCard(settingsContent);
@@ -133,7 +123,7 @@ namespace Qiongtu.Sandbox
                     var content = settingsContent; content.schedule.Execute(() => { var detail = content.Q("archiveDetail"); if (detail != null) content.ScrollTo(detail); });
                 }, "report-link").name = "history-" + entry.id;
             }
-            if (filtered.Length == 0) AddText(rows, visible.Length == 0 ? "还没有历史记录。归档当前对局，或前往演示结果保存一次规则预演。" : "没有匹配记录，请调整名称或筛选条件。", "archive-empty");
+            if (filtered.Length == 0) AddText(rows, visible.Length == 0 ? "还没有历史记录。" : "没有匹配记录，请调整名称或筛选条件。", "archive-empty");
             var foot = SettingsGroup(rows, "report-toolbar");
             AddText(foot, "共 " + filtered.Length + " 条记录 · 第 " + (historyPage + 1) + " 页 · 本机只读档案", "report-muted");
             if (filtered.Length > 20)

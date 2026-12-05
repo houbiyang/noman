@@ -17,10 +17,15 @@ namespace Qiongtu.Sandbox
         private string UnitResourceText(SandboxUnitData unit)
         {
             string health = unit.maxHealth > 0 ? unit.health.ToString("0.#") + " / " + unit.maxHealth.ToString("0.#") : "未提供";
+            if (serverClient?.View?.fivepoint != null && role != SandboxRole.Host && unit.side != role)
+                return "观测耐久 " + health;
             string speed = unit.speedMPerMinute > 0 ? unit.speedMPerMinute.ToString("0.#") + " 米/仿真分钟（基础）" + (unit.hasCombatResources ? "\n最近已结算移速 " + unit.currentSpeedMPerMinute.ToString("0.#") + " 米/仿真分钟" : "") : "未提供";
             string resources = !unit.hasCombatResources ? "弹药 / 能源 · 未接入单位交互"
                 : "能源 " + unit.energy.ToString("0.#") + " / 100 · " + (unit.maxAmmo > 0 ? "弹药 " + unit.ammo.ToString("0") + " / " + unit.maxAmmo.ToString("0") : "无武器弹药");
-            return "血量 " + health + "\n移速 " + speed + "\n" + resources;
+            string details = "血量 " + health + "\n移速 " + speed + "\n" + resources;
+            var assignment = serverClient?.View?.fivepoint?.unit_assignments?.FirstOrDefault(item => item.unit_id == unit.id);
+            if (assignment != null) details += $"\n当前任务 · {assignment.task_text} · {assignment.status_text}";
+            return details;
         }
 
         private void AddUnitInteractionSetup(VisualElement body)

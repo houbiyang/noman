@@ -271,6 +271,11 @@ class Executor:
         positive = {i for i, u in units.items() if k.alive(u) and k.number(u['energy']) > 0}
         stable = {i for i, u in units.items() if k.alive(u) and (u['unit_type'] != 'recon' or u['air_state'] == 'flying')}
         field, barracks, receivers, locked, camps = self._services(result)
+        if k.engagement_enabled(result):
+            contacts = {s: {u['unit_id'] for u in result.get('observations', {}).get(s, {}).get('contacts', [])
+                            if k.alive(u)} for s in k.SIDES}
+            result, halted = k.engagement_halt(result, contacts=contacts,
+                fire_clear=lambda a, b: self.geometry.fire_clear(deepcopy(a), deepcopy(b)) is True)
         transitions = {}
         for identity in sorted(units):
             unit = _units(result)[identity]
@@ -297,8 +302,16 @@ class Executor:
                     for p in result['battle_points']}
         residents = {p: {s: set(residents.get(p, {}).get(s, ())) & stationary & ids for s, ids in sides.items()}
                      for p, sides in presence.items()}
+        # 总册第三编空闲条件：步初存活正能源、无任务、无移动通道且本步静止、非服务接收者；
+        # 弹药与冷却由 resolve_fire 统一复核，自动开火与显式攻击共享武器参数、冷却与游标。
+        auto_ids = ({i for i, u in units.items()
+                     if i in positive and k.alive(u) and u['unit_type'] == 'ground'
+                     and i in stationary and not u.get('movement') and not u.get('task')
+                     and i not in receivers and k.number(u['ammo']) >= 1
+                     and u['next_fire_seconds'] <= seconds}
+                    if k.engagement_enabled(result) else set())
         result, shots = k.resolve_fire(result, seconds=seconds, start_positive=positive,
-            moved_energy=moved_energy, observed=visible, receivers=receivers,
+            moved_energy=moved_energy, observed=visible, receivers=receivers, auto_ids=auto_ids,
             fire_clear=lambda a, b: self.geometry.fire_clear(deepcopy(a), deepcopy(b)) is True)
         units = _units(result)
         for unit in units.values():

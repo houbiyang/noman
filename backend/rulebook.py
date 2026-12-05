@@ -95,6 +95,18 @@ def validate(parameters: dict, source_text: str) -> None:
         require(all(v is None or type(v) in (int, float) and 0 < v <= 1 for v in factors.values()), '地表倍率不合法')
     require(parameters['roster']['fixed_total_per_side'] is None, '本总册不得强制固定20单位')
     require(parameters['barracks']['reserve_shared_across_barracks'] is True, '公共库存必须全方共享')
+    engagement = parameters['engagement']
+    require(engagement['enabled'] is True, '默认交战必须启用')
+    require(engagement['explicit_task_precedence'] is True, '显式任务必须优先于自动开火')
+    require(engagement['same_weapon_parameters'] is True, '自动开火必须沿用显式武器参数')
+    require(engagement['weapon_parameter_group'] == 'attack', '自动开火武器参数组必须是attack')
+    require(engagement['manifest_flag'] == 'engagement-' + engagement['module_version'], '清单标志必须与模块版本一致')
+    require(parameters['modules']['engagement'] == engagement['module_version'], '模块版本映射不一致')
+    require(engagement['engage_halt'] is True, '接敌止步必须启用')
+    require(engagement['engage_halt_scope'] == 'moving_ground_without_task', '接敌止步范围必须是移动中无显式任务的坦克')
+    require(engagement['engage_halt_requires_weapon_ready'] is True, '接敌止步必须要求武器就绪')
+    require(engagement['engage_halt_fire_same_step'] is True, '接敌止步必须同一步结算开火')
+    require(engagement['engage_halt_never_pursues'] is True, '接敌止步不得追击')
     for group, anchors in parameters['provenance'].items():
         require(group in parameters, '来源映射缺少参数组')
         for anchor in anchors:

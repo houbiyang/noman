@@ -2,27 +2,59 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta
-from uuid import uuid4, uuid5, NAMESPACE_URL
+from threading import Lock
+from uuid import uuid4
 from psycopg.types.json import Jsonb
 
-from backend.agent_contracts import AgentConfiguration
 from backend.agent_model import MessageModel
 from backend.demo_domain import host_only, require
 from backend import fivepoint_engine as engine, fivepoint_service
-from backend.fivepoint_planning import run_round
-from backend.fivepoint_playback import can_produce
+from backend.fivepoint_planning import run_round, task_message_model
+from backend.fivepoint_playback import can_prepare_round
+from backend.fivepoint_round_worker import enqueue
 from backend.runtime import utcnow, sha256
-from backend.contracts import CommandRequest
 from backend.service import insert, HASH_VERSION
 
 
 class FivepointCoordinator:
     """共同轮由数据库头及随机运行标识锁定；分支变化使晚到结果失效。"""
 
-    def __init__(self, sandbox, model_factory=MessageModel):
+    def __init__(self, sandbox, model_factory=task_message_model):
         """复用已有连接与快照写入，测试可注入模型替身。"""
         self.sandbox = sandbox
         self.model_factory = model_factory
+        self._progress_lock = Lock()
+        self._progress = {}
+
+    def decorate_view(self, game_id, view):
+        """补充同一对局、分支及运行的公共角色状态，不暴露模型报告或配置。"""
+        core = view.get('fivepoint')
+        if not core or not core.get('planning_active'):
+            return view
+        with self._progress_lock:
+            progress = self._progress.get(core.get('planning_run_id'))
+            if (progress and progress['game_id'] == str(game_id)
+                    and progress['branch_id'] == view['context']['branch_id']
+                    and progress['step'] == core['step']):
+                role = view.get('role')
+                sides = ('red', 'blue') if role == 'host' else (role,) if role in ('red', 'blue') else ()
+                core['agent_statuses'] = {side: deepcopy(progress['agents'].get(side, {})) for side in sides}
+                core['agent_status_live'] = True
+            else:
+                core['agent_statuses'] = {}
+                core['agent_status_live'] = False
+        return view
+
+    def report_status(self, run_id, side, role, status):
+        """接收活动轮次的有限状态；轮次关闭后忽略迟到线程。"""
+        if side not in ('red', 'blue') or role not in ('commander', 'recon', 'ground', 'support'):
+            return
+        if status not in ('running', 'succeeded', 'failed'):
+            return
+        with self._progress_lock:
+            progress = self._progress.get(run_id)
+            if progress:
+                progress['agents'][side][role] = status
 
     def persist(self, connection, game, state):
         """在调用方事务内替换完整快照及自动存档，不覆盖旧帧。"""
@@ -66,14 +98,25 @@ class FivepointCoordinator:
             previous = core.get('planning_run', {})
             require(previous.get('step') != core['step'] or previous.get('recovery_round') != core['recovery_round'],
                     'PLAN_ALREADY_COMPUTED', '本轮已经计算，不提供额外规划机会')
-            require(can_produce(core['step'] * 5, request.played_second), 'PLAYBACK_BACKPRESSURE', '等待观看端消费已确认结果')
-            configurations = {side: AgentConfiguration.model_validate(core['frozen']['ai_configurations'][side]) for side in ('red', 'blue')}
-            require(all(MessageModel.available(configuration) for configuration in configurations.values()),
-                    'MODEL_NOT_CONFIGURED', '冻结的双方模型尚未就绪', 503)
+            require(can_prepare_round(core['step'], request.played_second, core.get('playback_origin_step', 0),
+                                      automatic=core['frozen'].get('control_mode') == 'auto'),
+                    'PLAYBACK_BACKPRESSURE', '等待观看端消费已确认结果')
+            from backend.agent_service import AgentCoordinator
+            configuration_reader = AgentCoordinator(self.sandbox)
+            configurations = {side: configuration_reader.frozen_configuration(state, side)
+                              for side in ('red', 'blue')}
+            unavailable = [side for side, configuration in configurations.items() if not MessageModel.available(configuration)]
+            if unavailable:
+                sides = '、'.join('红方' if side == 'red' else '蓝方' for side in unavailable)
+                configuration_message = sides + 'AI服务未就绪，请切换至对应席位核对冻结配置并补充API密钥；本次未启动规划，也未消耗本轮规划机会'
+                require(False, 'MODEL_NOT_CONFIGURED', configuration_message, 409)
             run_id = str(uuid4())
+            core['planning_errors'] = {}
             core['planning_run'] = dict(run_id=run_id, active=True, branch_id=str(game['active_branch_id']),
                                         step=core['step'], recovery_round=core['recovery_round'],
-                                        execution_epoch=str(game['execution_epoch']), deadline=(utcnow() + timedelta(seconds=120)).isoformat())
+                                        execution_epoch=str(game['execution_epoch']), deadline=(utcnow() + timedelta(seconds=120)).isoformat(),
+                                        agents={side: {role: 'queued' for role in ('commander', 'recon', 'ground', 'support')}
+                                                for side in ('red', 'blue')})
             self.persist(connection, game, state)
             return dict(run_id=run_id, status='planning')
 
@@ -86,9 +129,23 @@ class FivepointCoordinator:
         if run.get('run_id') != run_id or not run.get('active'):
             return
         remaining = max(0, (datetime.fromisoformat(run['deadline']) - utcnow()).total_seconds())
-        configurations = {side: AgentConfiguration.model_validate(basis['frozen']['ai_configurations'][side]) for side in ('red', 'blue')}
-        result = (run_round(basis, configurations, self.model_factory, min(120, remaining)) if remaining > 0
-                  else engine.fail_planning(basis, 'red', 'PLANNING_TIMEOUT'))
+        from backend.agent_service import AgentCoordinator
+        configuration_reader = AgentCoordinator(self.sandbox)
+        configurations = {side: configuration_reader.frozen_configuration(game['state_payload'], side)
+                          for side in ('red', 'blue')}
+        with self._progress_lock:
+            self._progress[run_id] = dict(game_id=str(game_id), branch_id=run['branch_id'], step=run['step'],
+                agents={side: {role: 'queued' for role in ('commander', 'recon', 'ground', 'support')}
+                        for side in ('red', 'blue')})
+        try:
+            result = (run_round(basis, configurations, self.model_factory, min(120, remaining),
+                                on_status=lambda side, role, status: self.report_status(run_id, side, role, status))
+                      if remaining > 0 else engine.fail_planning(basis, 'red', 'PLANNING_TIMEOUT'))
+        finally:
+            with self._progress_lock:
+                agents = self._progress.pop(run_id)['agents']
+                agents = {side: {role: ('interrupted' if status == 'running' else 'cancelled' if status == 'queued' else status)
+                                 for role, status in roles.items()} for side, roles in agents.items()}
         with self.sandbox.settings.connect() as connection:
             game = self.sandbox._game(connection, game_id, lock=True)
             state = deepcopy(game['state_payload'])
@@ -103,47 +160,15 @@ class FivepointCoordinator:
                            for task in tasks] for side, tasks in result['tasks'].items()}
                 current['planning_feedback'] = result['planning_feedback']
                 current['planning_source'] = 'model'
+                current['planning_errors'] = {}
                 result = current
-            result['planning_run'] = dict(run, active=False)
+            result['planning_run'] = dict(run, active=False, agents=agents)
             state['fivepoint'] = result
             self.persist(connection, game, state)
 
     def advance_round(self, game_id, bearer, request):
-        """最多推进本轮剩余完整步，每步独立原子提交，暂停或分支改变立即停止。"""
-        with self.sandbox.settings.connect() as connection:
-            principal = self.sandbox._principal(connection, bearer, game_id)
-            host_only(principal['role'])
-            game = self.sandbox._game(connection, game_id, lock=True)
-            self.sandbox._check_context(game, principal, request.context.model_dump(mode='json'))
-            require(fivepoint_service.enabled(game['state_payload']), 'FIVEPOINT_REQUIRED', '须启用五点规则')
-            core = game['state_payload']['fivepoint']
-            require(core['phase'] in ('paused', 'running') and core['result'] is None,
-                    'PLAN_BOUNDARY_INVALID', '须先共同采用当前轮方案')
-            round_start = core['step'] // 12 * 12
-            require(request.played_second <= core['step'] * 5
-                    and can_produce(round_start * 5, min(request.played_second, round_start * 5)),
-                    'PLAYBACK_BACKPRESSURE', '缓存已满，等待消费后再推进')
-            branch, epoch = str(game['active_branch_id']), game['execution_epoch']
-            expected_snapshot = str(game['head_snapshot_id'])
-            end_step = min(720, round_start + 12)
-        completed = 0
-        while True:
-            with self.sandbox.settings.connect() as connection:
-                game = self.sandbox._game(connection, game_id)
-                principal = self.sandbox._principal(connection, bearer, game_id)
-                core = game['state_payload']['fivepoint']
-                if (str(game['active_branch_id']) != branch or game['execution_epoch'] != epoch
-                        or str(game['head_snapshot_id']) != expected_snapshot or core['step'] >= end_step
-                        or core['phase'] not in ('paused', 'running') or core['result'] is not None):
-                    break
-                command = CommandRequest(context=self.sandbox._context(game, principal), command_type='advance_step', payload={})
-                request_key = uuid5(NAMESPACE_URL, f'fivepoint/{game_id}/{branch}/{epoch}/{core["step"]}/{expected_snapshot}')
-            receipt, status = self.sandbox.command(game_id, bearer, request_key, command)
-            if status != 200:
-                return dict(completed_steps=completed, status='interrupted', error=receipt['error'])
-            expected_snapshot = receipt['result']['snapshot_id']
-            completed += 1
-        return dict(completed_steps=completed, status='committed')
+        """只登记轮次执行任务，由独立进程推进并保存。"""
+        return enqueue(self.sandbox, game_id, bearer, request)
 
     def recover_expired(self):
         """进程重启或工作线程中断后将过期轮置技术暂停，不重复调用或静默采用。"""
@@ -160,4 +185,7 @@ class FivepointCoordinator:
                 if core['phase'] == 'planning' and run.get('active') and datetime.fromisoformat(run['deadline']) < utcnow():
                     state['fivepoint'] = engine.fail_planning(core, 'red', 'PLANNING_INTERRUPTED')
                     state['fivepoint']['planning_run']['active'] = False
+                    state['fivepoint']['planning_run']['agents'] = {
+                        side: {role: 'interrupted' for role in ('commander', 'recon', 'ground', 'support')}
+                        for side in ('red', 'blue')}
                     self.persist(connection, game, state)

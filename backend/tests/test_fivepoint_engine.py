@@ -65,9 +65,9 @@ def location(horizontal, vertical=0, layer="ground"):
     return dict(xy=[horizontal, vertical], layer=layer)
 
 
-def fixture(kinds=("ground", "support", "recon")):
+def fixture(kinds=("ground", "support", "recon"), *, blue_x=500):
     """双方编制由测试显式提供，每方三营和五点。"""
-    rosters = {side: [dict(unit_id=f"{side}-{index}", unit_type=kind, position=location(0 if side == "red" else 500))
+    rosters = {side: [dict(unit_id=f"{side}-{index}", unit_type=kind, position=location(0 if side == "red" else blue_x))
                       for index, kind in enumerate(kinds)] for side in ("red", "blue")}
     camps = [dict(camp_id=f"{side}-{kind}", side=side, unit_type=kind, position=location(-1000 if side == "red" else 2000))
              for side in ("red", "blue") for kind in ("ground", "support", "recon")]
@@ -114,10 +114,10 @@ class ParameterAcceptance(unittest.TestCase):
 
     def test_t01_through_t04_reference_costs(self):
         for kind, terrain, grade, seconds, energy in (
-            ("ground", "road", 0, 15, Fraction(4, 5)),
-            ("ground", "field", 0, 30, Fraction(8, 5)),
-            ("support", "field", 0, Fraction(200, 3), Fraction(10, 3)),
-            ("ground", "field", ".15", Fraction(600, 17), Fraction(32, 17)),
+            ("ground", "road", 0, 10, Fraction(4, 5)),
+            ("ground", "field", 0, 20, Fraction(8, 5)),
+            ("support", "field", 0, Fraction(400, 9), Fraction(10, 3)),
+            ("ground", "field", ".15", Fraction(400, 17), Fraction(32, 17)),
         ):
             with self.subTest(kind=kind, terrain=terrain, grade=grade):
                 self.assertEqual(segment_cost(kind, terrain, 100, grade), dict(seconds=seconds, energy=energy))
@@ -136,7 +136,7 @@ class ParameterAcceptance(unittest.TestCase):
                 slope_factor(kind, longitudinal, cross)
 
     def test_t13_bridge_uses_actual_slope(self):
-        self.assertEqual(segment_cost("ground", "bridge", 100, ".15")["seconds"], Fraction(300, 17))
+        self.assertEqual(segment_cost("ground", "bridge", 100, ".15")["seconds"], Fraction(200, 17))
 
     def test_t18_forest_segments_union(self):
         patches = [dict(region_id="target", min=[0, 0], max=[300, 20]),
@@ -159,7 +159,7 @@ class ParameterAcceptance(unittest.TestCase):
 
     def test_t05_t06_mixed_surfaces_share_time_budget(self):
         result = integrate("ground", [dict(length=10, terrain="road"), dict(length=100, terrain="field")])
-        self.assertEqual((result["distance"], result["seconds"], result["energy"]), (Fraction(65, 3), 5, Fraction(4, 15)))
+        self.assertEqual((result["distance"], result["seconds"], result["energy"]), (30, 5, Fraction(2, 5)))
         split = integrate("ground", [dict(length=5, terrain="road"), dict(length=5, terrain="road"),
                                      dict(length=5, terrain="field"), dict(length=95, terrain="field")])
         self.assertEqual((split["distance"], split["energy"]), (result["distance"], result["energy"]))
@@ -269,11 +269,26 @@ class EngineAcceptance(unittest.TestCase):
         self.assertEqual(number(state["ledger"]["red"]["lost"]["ammo"]), 58)
         engine.validate(state)
 
+    def test_area_order_fires_when_enemy_enters_range(self):
+        """授权圈内同一目标从射程外驶入，越过射程边界的那一步首次出现炮弹。"""
+        state = fixture(("ground",))
+        state["units"][1]["position"] = location(660)
+        state = plan(state, {"red-0": dict(action="attack", target_area=dict(center=location(600), radius=100))},
+                     {"blue-0": dict(action="move", destination=location(500))})
+        outside = step(state)
+        self.assertEqual((outside["step_shots"], outside["units"][0]["ammo"]), ([], 60))
+        inside = step(outside)
+        shot, = inside["step_shots"]
+        self.assertEqual((shot["target_id"], shot["hp_after"], shot["ammo_after"]), ("blue-0", "84", 59))
+
     def test_r16_move_fire_damage_and_cost(self):
         state = plan(fixture(("ground",)), {"red-0": dict(action="move_attack", target_id="blue-0", destination=location(20))})
         state = step(state)
         self.assertEqual(number(state["units"][1]["hp"]), Fraction(452, 5))
         self.assertEqual(number(state["units"][0]["energy"]), Fraction(499, 5))
+        shot, = state["step_shots"]
+        self.assertEqual((number(shot["amount"]), shot["hp_after"], shot["ammo_after"]),
+                         (Fraction(48, 5), "452/5", 59))
 
     def test_r17_r31_mutual_destruction(self):
         state = fixture(("ground",))
@@ -284,6 +299,8 @@ class EngineAcceptance(unittest.TestCase):
         self.assertEqual(state["result"]["reason"], "mutual_elimination")
         self.assertIsNone(state["result"]["winner"])
         self.assertEqual(state["kills"], dict(red=["blue-0"], blue=["red-0"]))
+        self.assertEqual([(shot["source_id"], shot["hp_after"], shot["ammo_after"]) for shot in state["step_shots"]],
+                         [("blue-0", "0", 59), ("red-0", "0", 59)])
 
     def test_r18_repeated_step_never_repeats_kill(self):
         state = fixture(("ground", "ground"))
@@ -470,7 +487,8 @@ class EngineAcceptance(unittest.TestCase):
     def test_t25_enemy_arrival_prevents_landing_without_refund(self):
         state = fixture(("recon", "ground"))
         state["units"][0].update(position=location(100), flight="airborne")
-        state["units"][3]["position"] = location(130)
+        state["units"][3].update(position=location(130), ammo=0)
+        state["ledger"]["blue"]["lost"]["ammo"] = "60"
         state = plan(state, {"red-0": dict(action="land")}, {"blue-1": dict(action="move", destination=location(100))})
         state = step(state)
         self.assertEqual(state["units"][0]["flight"], "airborne")

@@ -186,7 +186,7 @@ namespace Qiongtu.Sandbox
             else if (MatchDeadline == 45) SettingsFact(rules, "阶段裁定", "15 / 30 / 45 分钟暂停，由主持人确认目标依据");
             SettingsFact(rules, "人工确认", "首次方案与重大调整必须确认");
             SettingsFact(rules, "兵营管理", "准备阶段可输入本次新增数量，从对应兵营生成单位");
-            SettingsFact(rules, "出兵流程", "新增单位先在兵营待命，点击移动后出营");
+            SettingsFact(rules, "出兵流程", UsesInitialDeploymentSlots ? "新增单位直接放到合法初始部署位" : "新增单位先在兵营待命，点击移动后出营");
             SettingsFact(rules, "当前单位限制", "本地演示沿用红蓝合计 10 个，非正式契约上限");
             AddText(rules, "初始六个单位和已有存档继续保留。本次不增加自动出兵计时器。", "settings-note");
         }

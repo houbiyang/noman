@@ -20,15 +20,18 @@ from pydantic import ValidationError
 from backend.contracts import CommandRequest, CreateGame, PAYLOAD_MODELS
 from backend.agent_contracts import EnableCoordination, ReviewAgentPlan
 from backend.demo_domain import (
-    CONDITION_NAMES, TASK_NAMES, apply_interaction, delete_unit, host_only, initial_state, map_manifest,
+    CONDITION_NAMES, TASK_NAMES, apply_interaction, barracks_id, delete_unit, host_only, initial_state, map_manifest,
     new_plan, require, validate_state, waiting_sides,
 )
 from backend.runtime import Settings, ServiceError, canonical, sha256, token_digest, utcnow
 from backend import database, spatial, movement, coordination, battle_rules, qinglan_rules, fivepoint_service, unit_interactions
 from backend.map_catalog import current_map, asset_manifest, validate as validate_map
-from backend.unit_display import enrich_units
+from backend.unit_display import deployment_map_contacts, enrich_units
 from backend import rulebook, battle_capacity, manual_battle, battle_kernel
 from backend.battle_contracts import BattleDraftRequest, BattleRoundRequest
+from backend import fivepoint_task_inbox
+from backend.fivepoint_clock import SETTLEMENT_SECONDS, step_span
+from backend.fivepoint_parameters import VERSION as FIVEPOINT_VERSION, TERRAIN_VERSION, STEP_SECONDS, DURATION_SECONDS, PLAN_SECONDS
 
 
 HASH_VERSION = "qiongtu-json-v1"
@@ -48,6 +51,13 @@ WAR_SCENARIO_ID = str(uuid5(NAMESPACE_URL, "qiongtu/current-map/scenario/" + sha
 CONTROL_RULE = dict(CURRENT_RULE, victory_rules=qinglan_rules.DEFINITION)
 CONTROL_RULE_ID = str(uuid5(NAMESPACE_URL, "qiongtu/current-map/rules/" + sha256(CONTROL_RULE)))
 CONTROL_SCENARIO_ID = str(uuid5(NAMESPACE_URL, "qiongtu/current-map/scenario/" + sha256(dict(rule=CONTROL_RULE_ID, map=current_map()["content_sha256"], assets=sha256(asset_manifest())))))
+
+FIVEPOINT_PREPARATION_RULE = dict(mode='fivepoint-preparation', rule_version=FIVEPOINT_VERSION,
+    terrain_version=TERRAIN_VERSION, step_seconds=SETTLEMENT_SECONDS, duration_seconds=DURATION_SECONDS,
+    plan_interval_seconds=PLAN_SECONDS, initial_army='player_defined', formal_rules_available=False)
+FIVEPOINT_PREPARATION_RULE_ID = str(uuid5(NAMESPACE_URL, 'qiongtu/fivepoint/preparation/' + sha256(FIVEPOINT_PREPARATION_RULE)))
+FIVEPOINT_PREPARATION_SCENARIO_ID = str(uuid5(NAMESPACE_URL, 'qiongtu/fivepoint/preparation/scene/' + sha256(
+    dict(rule=FIVEPOINT_PREPARATION_RULE_ID, map=current_map()['content_sha256'], assets=sha256(asset_manifest())))))
 
 
 def insert(connection, table: str, values: dict) -> None:
@@ -96,16 +106,20 @@ class SandboxService:
                     definition=definition, payload_sha256=sha256(definition), availability='active', is_demo=True))
             self.seed_current_version(connection, war_goals=True)
             self.seed_current_version(connection, control=True)
+            self.seed_current_version(connection, fivepoint=True)
         return dict(rule_version_id=RULE_ID, scenario_version_id=SCENARIO_ID, is_demo=True)
 
-    def seed_current_version(self, connection, war_goals: bool = False, control: bool = False) -> None:
+    def seed_current_version(self, connection, war_goals: bool = False, control: bool = False, fivepoint: bool = False) -> None:
         """在调用方事务中完整登记当前地图，用于初始化及授权的数据重置。"""
         rule_id, scenario_id, rule = (WAR_RULE_ID, WAR_SCENARIO_ID, WAR_RULE) if war_goals else (RULE_ID, SCENARIO_ID, CURRENT_RULE)
         if control: rule_id, scenario_id, rule = CONTROL_RULE_ID, CONTROL_SCENARIO_ID, CONTROL_RULE
+        if fivepoint:
+            rule_id, scenario_id, rule = FIVEPOINT_PREPARATION_RULE_ID, FIVEPOINT_PREPARATION_SCENARIO_ID, FIVEPOINT_PREPARATION_RULE
         map_data = current_map()
         validate_map(map_data)
         scene = dict(schema_version="current-map-scene-v2", map=map_data, task_types=list(TASK_NAMES), asset_manifest_sha256=sha256(asset_manifest()))
         if war_goals or control: scene["victory_rules"] = deepcopy(rule["victory_rules"])
+        if fivepoint: scene['ruleset'] = deepcopy(FIVEPOINT_PREPARATION_RULE)
         for table, identity, definition in (("rule_versions", rule_id, rule), ("scenario_versions", scenario_id, scene)):
             existing = connection.execute(sql.SQL("SELECT payload_sha256 FROM sandbox.{} WHERE id=%s").format(sql.Identifier(table)), (identity,)).fetchone()
             if existing:
@@ -114,7 +128,7 @@ class SandboxService:
             values = dict(id=identity, version_label="current-" + identity[:12], schema_version="current-map-scene-v2",
                 hash_format_version=HASH_VERSION, definition=definition, payload_sha256=sha256(definition), availability="active", is_demo=True)
             if table == "rule_versions":
-                values["rule_code"] = "current-map-test"
+                values["rule_code"] = 'qinglan-fivepoint-preparation' if fivepoint else "current-map-test"
             else:
                 values.update(scenario_code=map_data["map_id"], rule_version_id=rule_id, asset_manifest=asset_manifest())
             insert(connection, table, values)
@@ -156,6 +170,19 @@ class SandboxService:
             member = self._principal(connection, bearer)
             return {key: member[key] for key in ("game_id", "role", "expires_at")}
 
+    def fivepoint_map_release(self, game_id: str, bearer: str, *, publish: bool = False) -> dict:
+        """读取发布报告或由准备局主持人验收地图，耗时几何检查不占数据库事务锁。"""
+        from backend import fivepoint_map_release
+        with self.settings.connect() as connection:
+            principal = self._principal(connection, bearer, game_id)
+            state = self._game(connection, game_id)['state_payload']
+            require(fivepoint_service.preparing(state) or fivepoint_service.enabled(state),
+                    'FIVEPOINT_REQUIRED', '仅当前五点总册对局可查看地图发布状态')
+            if publish:
+                host_only(principal['role'])
+                require(fivepoint_service.preparing(state), 'PREPARATION_REQUIRED', '已冻结对局不能重新发布地图')
+        return fivepoint_map_release.publish() if publish else fivepoint_map_release.status()
+
     def knowledge_principal(self, game_id: str, bearer: str) -> dict:
         """短事务验证本局席位；返回最小上下文后关闭连接，再由路由联网。"""
         with self.settings.connect() as connection:
@@ -163,7 +190,10 @@ class SandboxService:
             require(member['role'] in ('red', 'blue'), 'KNOWLEDGE_ROLE_FORBIDDEN', '主持人不能通过业务接口读取私库', 403)
             game = self._game(connection, game_id)
             rules = game['state_payload'].get('manifest', {}).get('victory_rules', {})
-            active = rules.get('rule_version') or rules.get('version') or rules.get('mode') or 'demo_no_conquest_rules'
+            active = (rules.get('rule_version') or rules.get('version') or rules.get('mode')
+                      or game['state_payload'].get('manifest', {}).get('requested_rule_version')
+                      or game['state_payload'].get('manifest', {}).get('fivepoint_version')
+                      or 'demo_no_current_rules')
             return dict(side=member['role'], active_game_rules=active)
 
     def issue_session(self, game_id: str, role: str) -> dict:
@@ -215,6 +245,12 @@ class SandboxService:
     def _snapshot(self, connection, game_id, branch_id, snapshot_id, state, revision, world_revision,
                   command_id=None, kind="command") -> None:
         """完整快照与关联事实在调用方事务内提交。"""
+        insert(connection, "game_snapshots", self._snapshot_values(
+            game_id, branch_id, snapshot_id, state, revision, world_revision, command_id, kind))
+
+    def _snapshot_values(self, game_id, branch_id, snapshot_id, state, revision, world_revision,
+                         command_id=None, kind="command") -> dict:
+        """构造已校验的快照，轮次执行者可在提交事务外准备。"""
         if "manual_battle" in state:
             manual_battle.validate(state)
             if 'battle_ledger' in state:
@@ -226,14 +262,14 @@ class SandboxService:
             unit_interactions.observe(state)
             unit_interactions.validate(state)
         validate_state(state)
-        insert(connection, "game_snapshots", dict(id=snapshot_id, game_id=game_id, branch_id=branch_id,
+        return dict(id=snapshot_id, game_id=game_id, branch_id=branch_id,
                revision=revision, world_revision=world_revision, simulation_step=state["lifecycle"]["simulation_step"],
                phase=state["lifecycle"]["phase"], snapshot_kind=kind, schema_version="unity-demo-world-v1",
-               hash_format_version=HASH_VERSION, state_payload=state, payload_sha256=snapshot_hash(state), source_command_id=command_id))
+               hash_format_version=HASH_VERSION, state_payload=state, payload_sha256=snapshot_hash(state), source_command_id=command_id)
 
     def _new_proposals(self, connection, game_id, branch_id, snapshot_id, epoch, state, previous=None, world_revision=0, restored=False) -> None:
         """为固定演示建议建立真实持久化记录，来源明确而非冒充模型调用。"""
-        if fivepoint_service.enabled(state) or manual_battle.enabled(state):
+        if fivepoint_service.enabled(state) or fivepoint_service.preparing(state) or manual_battle.enabled(state):
             return
         for side, plan in state["decisions"]["plans"].items():
             if restored and plan["status"] in ("adopted", "rejected"):
@@ -266,14 +302,21 @@ class SandboxService:
         require(request.is_demo, "FORMAL_MODE_UNAVAILABLE", "当前只支持明确标记的既有功能演示，正式规则尚未实现", 409)
         require(request.victory_mode != "qinglan_control" or request.spatial_test, "SPATIAL_MODE_REQUIRED", "青岚驻守计分必须启用空间测试", 422)
         require(not request.unit_interactions or request.spatial_test, 'SPATIAL_MODE_REQUIRED', '单位交互需要空间测试', 422)
+        require(not request.ruleset or (request.spatial_test and not request.unit_interactions and request.victory_mode == 'none'),
+                'RULE_MODE_CONFLICT', '五点总册准备局须启用地图部署，并关闭旧单位交互和旧计分模式', 422)
+        require(not request.manual_battle or (request.spatial_test and not request.unit_interactions
+                                              and not request.ruleset and request.victory_mode == 'none'),
+                'RULE_MODE_CONFLICT', '手动总册对局须启用地图部署，并关闭其他裁决模式', 422)
         rules = deepcopy(CURRENT_RULE["spatial_profile"]) if request.spatial_test else None
         rule_id, scenario_id = (WAR_RULE_ID, WAR_SCENARIO_ID) if request.victory_mode == "war_goals" else (RULE_ID, SCENARIO_ID)
         if request.victory_mode == "qinglan_control": rule_id, scenario_id = CONTROL_RULE_ID, CONTROL_SCENARIO_ID
+        if request.ruleset: rule_id, scenario_id = FIVEPOINT_PREPARATION_RULE_ID, FIVEPOINT_PREPARATION_SCENARIO_ID
         require(request.rule_version_id in (None, UUID(rule_id)) and request.scenario_version_id in (None, UUID(scenario_id)),
                 "VERSION_UNSUPPORTED", "请选择已登记的当前演示版本", 422)
         content = request.model_dump(mode="json", exclude={"spatial_test"} if not request.spatial_test else set())
         if request.victory_mode == "none": content.pop("victory_mode", None)
         if not request.unit_interactions: content.pop('unit_interactions', None)
+        if not request.ruleset: content.pop('ruleset', None)
         creation_hash = sha256(content)
         with self.settings.connect() as connection:
             connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(request_key),))
@@ -295,6 +338,15 @@ class SandboxService:
                 state["logistics"] = dict(formal_rules_available=False, test_only=True)
             if request.unit_interactions: unit_interactions.initialize(state)
             if request.victory_mode == "qinglan_control": qinglan_rules.initialize(state)
+            if request.manual_battle:
+                from backend import manual_game
+                manual_game.initialize(state)
+            if request.ruleset:
+                state['manifest']['requested_rule_version'] = request.ruleset
+                state['lifecycle'].update(step_seconds=SETTLEMENT_SECONDS, step_minutes=SETTLEMENT_SECONDS / 60,
+                                          deadline_step=DURATION_SECONDS // STEP_SECONDS, elapsed_seconds=0)
+                state['units'] = []; state['tasks'] = []; state['formations'] = []
+                fivepoint_service.clear_preparation_plans(state)
             insert(connection, "games", dict(id=game_id, game_no="QT-" + game_id.hex[:16].upper(), title=request.title,
                    creation_request_key=request_key, creation_payload_sha256=creation_hash, creation_hash_format_version=HASH_VERSION,
                    scenario_version_id=scenario_id, rule_version_id=rule_id, active_branch_id=branch_id, head_snapshot_id=snapshot_id,
@@ -328,27 +380,34 @@ class SandboxService:
         if fivepoint_service.enabled(state):
             view = fivepoint_service.projection(state, role)
             core = state['fivepoint']
+            frame_units = {unit['unit_id']: unit for unit in state['units']}
             phase = state['lifecycle']['phase']
             return dict(schema_version='game-view-v1', context=self._context(game, principal), role=role,
                 game=dict(game_id=str(game['id']), game_no=game['game_no'], title=game['title'], is_demo=game['is_demo'],
                           scenario_version_id=str(game['scenario_version_id']), rule_version_id=str(game['rule_version_id'])),
                 clock={key: value for key, value in state['lifecycle'].items() if key != 'controller_session_id'},
-                units=fivepoint_service.enrich(own(state['units'])), camps=own(state['camps']), tasks=[], conditions=[],
+                units=fivepoint_service.enrich(own(state['units']), core['frozen']['map_hash'], step_span(core)), camps=own(state['camps']), tasks=[], conditions=[],
                 timeline=[dict(event_id='fivepoint-' + str(event['event_index']), simulation_step=event['second'] // 5,
                     title={'shot': '实际开火', 'destroyed': '单位被击毁', 'power_failure': '空中断电退场',
                            'planning_failed': '共同规划失败'}.get(event['kind'], '规则事件'),
                     detail=event.get('unit_id', '') + (' → ' + event['target_id'] if event.get('target_id') else ''),
                     side=event.get('side', role)) for event in view.get('events', [])[-100:]],
-                contacts=view.get('contacts', []), last_seen_records=list(view.get('history', {}).values()),
+                attack_events=fivepoint_service.attack_events(core, frame_units, role),
+                contacts=fivepoint_service.combat_contacts(view.get('contacts', []), frame_units),
+                last_seen_records=list(view.get('history', {}).values()),
                 decisions=dict(source='fivepoint', real_ai=core.get('planning_source') == 'model', waiting_sides=view['waiting_sides']),
                 capabilities=dict(can_control_time=role == 'host' and core['result'] is None,
                     can_advance=role == 'host' and core['phase'] in ('paused', 'running'), can_save=role == 'host',
                     can_start_game=False, can_manage_units=False, can_move_unit=False, can_place_barracks=False,
                     can_delete_unit=False, can_test_movement=False, can_review_proposal=False, can_set_ready=False,
                     can_surrender=role in ('red', 'blue') and core['result'] is None,
-                    can_submit_fivepoint_plan=role in view['waiting_sides'] and view['control_mode'] == 'manual' and not view['planning_active'], authoritative_combat=True,
+                    can_submit_fivepoint_plan=(role in ('red', 'blue') and core['result'] is None
+                        and core['phase'] in ('paused', 'running') if view['persistent_tasks']
+                        else role in view['waiting_sides'] and view['control_mode'] == 'manual' and not view['planning_active']),
+                    authoritative_combat=True,
                     authoritative_navigation=True),
                 resources=view.get('own_resources', {}), fivepoint=view, victory=None,
+                movement_paths=fivepoint_service.movement_paths(state, role),
                 battle_result=core['result'], map=dict(map_id=map_manifest()['map_id'],
                     content_hash=map_manifest()['content_hash'], coordinate_system_id='unity-demo-120x80-v1', resource_url='/api/v1/maps/current'),
                 save_status=dict(status='persisted', snapshot_id=str(game['head_snapshot_id'])),
@@ -462,7 +521,31 @@ class SandboxService:
             result['manual_battle']['can_resolve'] = ready and result['manual_battle']['can_resolve']
             result['manual_battle']['engine_ready'] = ready
             result['service_status'].update(mode='local-manual', real_ai=False)
+        if fivepoint_service.preparing(state):
+            result['ruleset'] = fivepoint_service.preparation_view(state)
+            result['deployment_supply_test'] = deepcopy(state.get('deployment_supply_tests', {}).get(role))
+            result['decisions'] = dict(source='fivepoint', real_ai=False, waiting_sides=[])
+            result['service_status'].update(mode='fivepoint-preparation', scoring=False, real_ai=False)
+            result['victory'] = None; result['battle_result'] = None
+            for key in ('can_start_game', 'can_advance', 'can_control_time', 'can_review_proposal'):
+                result['capabilities'][key] = False
         return result
+
+    def preparation_receipt_preview(self, game_id: str, bearer: str, unit_id: str) -> dict:
+        """对当前准备局的本方场上单位签发一次地图显示测试回执。"""
+        with self.settings.connect() as connection:
+            principal = self._principal(connection, bearer, game_id)
+            game = self._game(connection, game_id)
+            state = game['state_payload']
+            role = principal['role']
+            require(role in ('red', 'blue'), 'SIDE_REQUIRED', '请选择红方或蓝方席位', 403)
+            require(fivepoint_service.preparing(state) and state['lifecycle']['phase'] == 'preparing',
+                    'PHASE_CONFLICT', '本测试仅在五点对局准备阶段可用')
+            require(any(unit['unit_id'] == unit_id and unit['side'] == role and unit.get('position')
+                        and not unit.get('in_barracks') and unit.get('durability', 0) > 0 for unit in state['units']),
+                    'UNIT_UNAVAILABLE', '请选择已部署的本方单位', 404)
+            return dict(kind='preparation_display_test', receipt_id=str(uuid4()), unit_id=unit_id,
+                        branch_id=str(game['active_branch_id']))
 
     def battle_rounds(self, game_id: str, bearer: str, round_number: int | None = None) -> dict:
         """主持人专属、只读、活动分支已提交前缀；不返回将来帧、不推进游戏。"""
@@ -474,6 +557,71 @@ class SandboxService:
             require(manual_battle.enabled(game['state_payload']), 'MANUAL_MODE_REQUIRED', '旧对局没有总册手动轮次记录')
             return read_rounds(connection, game, round_number)
 
+    def point_game_input(self, game_id, bearer, point_game, command):
+        """以同一份已授权的对局快照提供游戏角色和冻结地图。"""
+        with self.settings.connect() as connection:
+            principal = self._principal(connection, bearer, game_id)
+            game = self._game(connection, game_id)
+            state = game['state_payload']
+            view = self._project(game, principal, state)
+        return point_game.access(view, command, lambda: fivepoint_service.published_map(state))
+
+    def _round_calculations(self, connection, game, core):
+        """从当前分支的规划记录和规则作业读取各轮最近一次处理的实际时间。"""
+        rows = connection.execute("""WITH attempts AS (
+                SELECT e.simulation_step AS step, c.request_payload->>'run_id' AS run,
+                       min(e.created_at) FILTER (WHERE e.payload->>'detail'='planning') AS started,
+                       max(e.created_at) FILTER (WHERE e.payload->>'detail'<>'planning') AS ended,
+                       (array_agg(e.payload->>'detail' ORDER BY e.snapshot_revision DESC))[1] AS phase,
+                       max(e.snapshot_revision) AS revision
+                FROM game_events e JOIN game_commands c ON c.id=e.command_id
+                WHERE e.game_id=%s AND e.branch_id=%s AND e.event_type='fivepoint_planning'
+                      AND e.snapshot_revision<=%s
+                GROUP BY e.simulation_step, c.request_payload->>'run_id'
+            ), plans AS (
+                SELECT DISTINCT ON (step) * FROM attempts ORDER BY step,revision DESC
+            ), jobs AS (
+                SELECT DISTINCT ON ((payload->>'start_step')::int)
+                       (payload->>'start_step')::int AS step, created_at, updated_at, status,
+                       result_payload->>'calculation_stage' AS calculation_stage,
+                       (result_payload->>'step_end_second')::int AS step_end_second,
+                       (result_payload->>'step_seconds')::int AS step_seconds
+                FROM background_jobs WHERE game_id=%s AND branch_id=%s AND job_type='execute_command'
+                      AND subject_key LIKE 'fivepoint-round:%%' AND payload ? 'start_step'
+                ORDER BY (payload->>'start_step')::int,created_at DESC,id DESC
+            )
+            SELECT coalesce(plans.step,jobs.step) AS step,started,ended,phase,run,created_at,updated_at,status,
+                   calculation_stage,step_end_second,step_seconds
+            FROM plans FULL JOIN jobs USING (step) ORDER BY step""",
+            (game['id'], game['active_branch_id'], game['snapshot_revision'], game['id'], game['active_branch_id'])).fetchall()
+        results = []
+        for row in rows:
+            start, end = row['started'], row['ended']
+            elapsed = (end - start).total_seconds() if start and end else 0
+            active_since = None
+            if row['status']:
+                status = {'queued': 'queued', 'running': 'simulating', 'succeeded': 'completed',
+                          'failed': 'simulation_failed'}.get(row['status'], 'interrupted')
+                if status in ('queued', 'simulating'):
+                    active_since = row['created_at']
+                else:
+                    elapsed += (row['updated_at'] - row['created_at']).total_seconds()
+            elif row['phase'] == 'planning' and core.get('planning_run', {}).get('active') and (
+                    core['planning_run'].get('run_id') == row['run']):
+                status, active_since = 'planning', start
+            elif row['phase'] == 'technical_pause':
+                status = 'planning_failed'
+                if core['step'] == row['step'] and core['phase'] == 'planning':
+                    continue
+            else:
+                status = 'planned' if end else 'interrupted'
+            results.append(dict(round=row['step'] // 12 + 1, status=status,
+                                elapsed_seconds=elapsed, active_since=active_since.timestamp() if active_since else 0))
+            if status == 'simulating' and row['calculation_stage']:
+                results[-1].update(calculation_stage=row['calculation_stage'], step_end_second=row['step_end_second'],
+                                   step_seconds=row['step_seconds'] or STEP_SECONDS)
+        return results
+
     def view(self, game_id: str, bearer: str) -> dict:
         """返回同一提交头的角色视图。"""
         with self.settings.connect() as connection:
@@ -481,8 +629,32 @@ class SandboxService:
             game = self._game(connection, game_id)
             result = self._project(game, principal, game["state_payload"])
             state = game["state_payload"]
+            if result['clock']['phase'] == 'preparing' and fivepoint_service.preparing(state):
+                result['contacts'] = deployment_map_contacts(state, principal['role'])
             if fivepoint_service.enabled(state):
+                if result['fivepoint'].get('control_mode') == 'auto':
+                    result['fivepoint']['round_calculations'] = self._round_calculations(connection, game, state['fivepoint'])
                 result['timeline'] = self._visible_events(connection, game_id, game['active_branch_id'], game['snapshot_revision'], principal['role'])[-100:]
+                if result['fivepoint']['persistent_tasks'] and principal['role'] in ('red', 'blue'):
+                    applied = state['fivepoint'].get('unit_assignments', {})
+                    pending = fivepoint_task_inbox.latest(connection, game, side=principal['role'])
+                    result['fivepoint']['pending_assignments'] = [
+                        {key: item[key] for key in ('task_id', 'unit_id', 'task_text', 'effective_second')}
+                        for item in pending if applied.get(item['unit_id'], {}).get('task_id') != item['task_id']]
+                if principal['role'] == 'host' and result['fivepoint']['persistent_tasks']:
+                    last = connection.execute("""SELECT result_payload FROM background_jobs
+                        WHERE game_id=%s AND branch_id=%s AND status='succeeded'
+                        AND result_payload ? 'compute_seconds' ORDER BY updated_at DESC LIMIT 1""",
+                        (game_id, game['active_branch_id'])).fetchone()
+                    if last:
+                        result['fivepoint']['last_segment'] = {key: last['result_payload'][key] for key in
+                            ('start_second', 'end_second', 'compute_seconds')}
+                if principal['role'] == 'host' or result['fivepoint']['persistent_tasks']:
+                    from backend.fivepoint_round_worker import current_job
+                    job = current_job(connection, game)
+                    if job:
+                        result['fivepoint']['round_job_status'] = job['status']
+                        result['fivepoint']['round_job_error'] = (job['error_payload'] or {}).get('message')
                 return result
             if 'coordination' in state:
                 result['coordination'] = {key: deepcopy(value) for key, value in state['coordination'].items() if key != 'plans'}
@@ -623,11 +795,50 @@ class SandboxService:
             return dict(valid=True, effect_applied=False, effect_status="record_only", summary=CONDITION_NAMES[condition["condition_type"]] + "仅登记演示事实",
                         preview_token=self.settings.sign(payload))
 
-    def _receipt(self, row: dict, replayed: bool = False) -> dict:
+    def _receipt(self, row: dict, replayed: bool = False, connection=None) -> dict:
         """收据不返回原请求和内部数据缓存。"""
+        result = row['result_payload']
+        if result and 'saved_task_inputs' in result:
+            result = {key: value for key, value in result.items() if key != 'saved_task_inputs'}
+        if result and 'task_sequence' in result:
+            result = {key: value for key, value in result.items() if key not in ('unit_tasks', 'task_sequence')}
+            if replayed and connection is not None:
+                replacement = connection.execute("""SELECT id FROM game_commands WHERE game_id=%s
+                    AND origin_branch_id=%s AND status='succeeded' AND result_payload->>'unit_id'=%s
+                    AND result_payload->>'effective_second'=%s AND (result_payload->>'task_sequence')::bigint>%s
+                    ORDER BY (result_payload->>'task_sequence')::bigint DESC LIMIT 1""",
+                    (row['game_id'], row['origin_branch_id'], result['unit_id'], str(result['effective_second']),
+                     row['result_payload']['task_sequence'])).fetchone()
+                if replacement:
+                    result['superseded_by'] = str(replacement['id'])
         return dict(command_id=str(row["id"]), request_key=str(row["request_key"]), command_type=row["command_type"], status=row["status"],
-                    origin_branch_id=str(row["origin_branch_id"]), result=row["result_payload"], error=row["error_payload"],
+                    origin_branch_id=str(row["origin_branch_id"]), result=result, error=row["error_payload"],
                     completed_at=row["completed_at"], replayed=replayed)
+
+    def _existing_command(self, connection, game_id, branch_id, member_id, request_key, request_hash):
+        """查询当前席位原请求的回执，并核对是否使用相同输入。"""
+        row = connection.execute("""SELECT * FROM game_commands WHERE game_id=%s AND origin_branch_id=%s
+            AND actor_member_id=%s AND request_key=%s""", (game_id, branch_id, member_id, request_key)).fetchone()
+        if row:
+            require(row["request_hash"] == request_hash, "IDEMPOTENCY_KEY_REUSED", "同一请求键不能用于不同输入")
+            return self._receipt(row, True, connection), int((row["error_payload"] or {}).get("http_status", 200))
+        return None
+
+    @staticmethod
+    def _prepare_barracks(state, actor, payload):
+        """按指定快照计算兵营与待命单位的合法落点。"""
+        state, event = spatial.place_barracks(state, actor, payload)
+        if fivepoint_service.preparing(state):
+            camp_id = barracks_id(payload['side'], payload['unit_type'])
+            camp = next(camp for camp in state['camps'] if camp['camp_id'] == camp_id)
+            active_unit_ids = {route['unit_id'] for route in state['routes']
+                               if route['status'] in ('queued', 'moving', 'waiting')}
+            waiting_units = [unit for unit in state['units'] if unit.get('camp_id') == camp_id
+                             and unit['unit_id'] not in active_unit_ids and movement.is_garrisoned(state, unit)]
+            fivepoint_service.place_initial_units(state, camp, waiting_units)
+            if waiting_units:
+                event['detail'] = '兵营位置已校验，营内待命单位已放到合法初始部署位'
+        return state, event
 
     def command(self, game_id: str, bearer: str, request_key: UUID, request: CommandRequest, *, scheduler: bool = False) -> tuple[dict, int]:
         """原子处理幂等命令；业务拒绝使用保存点回滚其副作用后持久化收据。"""
@@ -640,6 +851,22 @@ class SandboxService:
         context = request.context.model_dump(mode="json")
         require(game_id == context["game_id"], "CONTEXT_INVALID", "路径与上下文的对局不一致", 422)
         request_hash = sha256(dict(command_type=request.command_type, context=context, payload=payload))
+        prepared_barracks = None
+        barracks_error = None
+        if request.command_type == "place_barracks" and not scheduler:
+            with self.settings.connect() as connection:
+                principal = self._principal(connection, bearer, game_id)
+                game = self._game(connection, game_id)
+                existing = self._existing_command(connection, game_id, context["branch_id"], principal["member_id"], request_key, request_hash)
+                if existing:
+                    return existing
+                self._check_context(game, principal, context)
+            # 完整几何校验可能很慢；锁内复核同一快照和席位后才应用试算结果。
+            if game["is_demo"] and fivepoint_service.preparing(game["state_payload"]):
+                try:
+                    prepared_barracks = self._prepare_barracks(game["state_payload"], principal["role"], payload)
+                except ServiceError as error:
+                    barracks_error = error
         with self.settings.connect() as connection:
             principal = self._principal(connection, bearer, game_id, scheduler=scheduler, pausing=request.command_type == "pause")
             game = self._game(connection, game_id, lock=True)
@@ -648,22 +875,32 @@ class SandboxService:
             if scheduler:
                 require(game["state_payload"]["lifecycle"].get("controller_session_id") == str(principal["session_id"]),
                         "CONTROLLER_STALE", "播放控制资格已经变化")
-            existing = connection.execute("""SELECT * FROM game_commands WHERE game_id=%s AND origin_branch_id=%s
-                AND actor_member_id=%s AND request_key=%s""", (game_id, context["branch_id"], principal["member_id"], request_key)).fetchone()
+            existing = self._existing_command(connection, game_id, context["branch_id"], principal["member_id"], request_key, request_hash)
             if existing:
-                require(existing["request_hash"] == request_hash, "IDEMPOTENCY_KEY_REUSED", "同一请求键不能用于不同输入")
-                return self._receipt(existing, True), int((existing["error_payload"] or {}).get("http_status", 200))
+                return existing
             self._check_context(game, principal, context)
             require(game["is_demo"], "FORMAL_MODE_UNAVAILABLE", "当前服务没有正式仿真规则")
+            if request.command_type == 'advance_step' and fivepoint_service.enabled(game['state_payload']):
+                from backend.fivepoint_round_worker import current_job
+                job = current_job(connection, game)
+                require(not job or job['status'] not in ('queued', 'running'),
+                        'ROUND_IN_PROGRESS', '当前轮已由后台执行')
             command_id = uuid4()
-            insert(connection, "game_commands", dict(id=command_id, game_id=game_id, origin_branch_id=context["branch_id"],
+            command_row = dict(id=command_id, game_id=game_id, origin_branch_id=context["branch_id"],
                 actor_member_id=principal["member_id"], request_key=request_key, request_hash=request_hash, hash_format_version=HASH_VERSION,
                 command_type=request.command_type, expected_control_revision=game["control_revision"], base_snapshot_id=context["snapshot_id"],
-                request_payload=payload, source_kind="scheduler" if scheduler else "human", execution_epoch=game["execution_epoch"], status="accepted"))
+                request_payload=payload, source_kind="scheduler" if scheduler else "human", execution_epoch=game["execution_epoch"], status="accepted")
+            insert(connection, "game_commands", command_row)
             http_status = 200
             try:
                 with connection.transaction():
-                    result = self._execute(connection, game, principal, command_id, request.command_type, payload)
+                    if barracks_error:
+                        raise barracks_error
+                    if (request.command_type == 'submit_fivepoint_plan' and len(payload.get('point_commands', [])) > 1
+                            and fivepoint_task_inbox.enabled(game['state_payload'].get('fivepoint', {}))):
+                        result = self._queue_point_batch(connection, game, principal['role'], context, command_row)
+                    else:
+                        result = self._execute(connection, game, principal, command_id, request.command_type, payload, prepared_barracks)
                     connection.execute("""UPDATE game_commands SET status='succeeded',result_branch_id=%s,result_snapshot_id=%s,
                         result_payload=%s,completed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=%s""",
                         (result["branch_id"], result["snapshot_id"], Jsonb(result), command_id))
@@ -675,10 +912,42 @@ class SandboxService:
             row = connection.execute("SELECT * FROM game_commands WHERE id=%s", (command_id,)).fetchone()
             return self._receipt(row), http_status
 
-    def _execute(self, connection, game: dict, principal: dict, command_id, kind: str, payload: dict) -> dict:
+    def _queue_point_batch(self, connection, game, side, context, command_row):
+        """在同一对局锁和保存点内接收整张清单，保留各单位独立的回执和撤换顺序。"""
+        payload = command_row['request_payload']
+        commands = payload['point_commands']
+        require(len({item['unit_id'] for item in commands}) == len(commands),
+                'POINT_DUPLICATE', '清单中每个单位只能出现一次')
+        assignments = []
+        receipt = None
+        for item in commands:
+            task_id = uuid4()
+            single = dict(payload, point_commands=[item])
+            try:
+                receipt = fivepoint_task_inbox.queue(connection, game, side, task_id, single, previous_in_batch=receipt)
+            except ServiceError as error:
+                raise ServiceError(error.status, error.code, f"{item['unit_id']}：{error.message}") from error
+            request_hash = sha256(dict(command_type=command_row['command_type'], context=context, payload=single))
+            insert(connection, 'game_commands', dict(command_row, id=task_id, request_key=uuid4(), request_hash=request_hash,
+                request_payload=single, status='succeeded', result_payload=receipt, completed_at=utcnow(),
+                result_branch_id=game['active_branch_id'], result_snapshot_id=game['head_snapshot_id']))
+            assignments.append({key: receipt[key] for key in ('task_id', 'unit_id', 'task_text', 'effective_second')})
+        fivepoint_task_inbox.check_service_targets(connection, game, side, receipt)
+        return dict(branch_id=str(game['active_branch_id']), snapshot_id=str(game['head_snapshot_id']),
+                    effective_second=assignments[0]['effective_second'], received_count=len(assignments), assignments=assignments)
+
+    def _execute(self, connection, game: dict, principal: dict, command_id, kind: str, payload: dict,
+                 prepared_barracks=None) -> dict:
         """在已锁定对局的事务中执行状态转换及相关表写入。"""
         old = game["state_payload"]
+        fivepoint_service.guard_preparation(old, kind)
         manual_battle.guard_command(old, kind)
+        if fivepoint_task_inbox.enabled(old.get('fivepoint', {})):
+            if kind == 'submit_fivepoint_plan':
+                receipt = fivepoint_task_inbox.queue(connection, game, principal['role'], command_id, payload)
+                fivepoint_task_inbox.check_service_targets(connection, game, principal['role'], receipt)
+                return receipt
+            require(kind != 'advance_step', 'POINT_CLOCK', '持续任务对局由分钟调度器推进')
         state = deepcopy(old)
         actor = principal["role"]
         branch_id, snapshot_id, epoch = game["active_branch_id"], uuid4(), game["execution_epoch"]
@@ -700,8 +969,18 @@ class SandboxService:
         elif kind == 'enable_fivepoint':
             from backend.agent_service import AgentCoordinator
             configuration_reader = AgentCoordinator(self)
-            configurations = {side: configuration_reader.load_configuration(side).model_dump(mode='json') for side in ('red', 'blue')}
-            fivepoint_service.enable(state, actor, payload['control_mode'], configurations)
+            map_hash = None
+            if 'preflight_token' in payload:
+                from backend.battle_preflight import BattlePreflight
+                configurations, map_hash = BattlePreflight.start_configurations(
+                    self, configuration_reader, connection, game, principal, payload)
+            else:
+                configurations = {side: configuration_reader.without_secrets(configuration_reader.load_configuration(side))
+                                  for side in ('red', 'blue')}
+            fivepoint_service.enable(state, actor, payload['control_mode'], configurations,
+                                     persistent_tasks=payload.get('persistent_tasks', False))
+            require(map_hash is None or state['fivepoint']['frozen']['map_hash'] == map_hash,
+                    'BATTLE_PREFLIGHT_STALE', '地图发布版本已变化，请重新检查开战依赖')
             world_revision += 1
             event.update(title='五点规则已冻结', detail='初始编制、资源基准、五点和规则版本已锁定')
         elif kind in ('battle_draft', 'battle_submit'):
@@ -748,10 +1027,23 @@ class SandboxService:
             event.update(title=agent_review['summary'], detail='仅采用任务图；实际动作在后续仿真步执行',
                          side=actor, visibility=actor, private_plan=True)
         elif kind == "place_barracks":
-            state, event = spatial.place_barracks(state, actor, payload)
+            state, event = prepared_barracks if prepared_barracks is not None else self._prepare_barracks(state, actor, payload)
             world_revision += 1
         elif kind == "spawn_from_barracks":
             state, event = spatial.spawn_from_barracks(state, actor, payload)
+            if fivepoint_service.preparing(state):
+                existing_ids = {unit['unit_id'] for unit in old['units']}
+                new_units = [unit for unit in state['units'] if unit['unit_id'] not in existing_ids]
+                camp = next(camp for camp in state['camps'] if camp['camp_id'] == new_units[0]['camp_id'])
+                fivepoint_service.place_initial_units(state, camp, new_units)
+                event['detail'] = f'{len(new_units)} 个新增单位已放到合法初始部署位'
+            world_revision += 1
+        elif kind == "movement_order" and payload['mode'] == 'transfer_test_energy':
+            require(fivepoint_service.preparing(state), 'FIVEPOINT_PREPARATION_REQUIRED', '测试能源交接仅用于五点开局准备')
+            receipt = movement.transfer_test_energy(state, actor, payload['unit_id'], payload['target_unit_id'])
+            state.setdefault('deployment_supply_tests', {})[actor] = receipt
+            event.update(title='部署测试能源交接', detail=f"{receipt['source_id']} → {receipt['target_id']} · {receipt['amount']}",
+                         side=actor, visibility=actor)
             world_revision += 1
         elif kind == "movement_order":
             unit, member_count = (movement.order_formation(state, actor, payload) if payload.get('formation')
@@ -796,7 +1088,17 @@ class SandboxService:
         elif kind == "create_save":
             host_only(actor)
             save_id = self._manual_save(connection, game, principal, command_id, payload.get("display_name"))
-            return dict(branch_id=str(branch_id), snapshot_id=str(game["head_snapshot_id"]), simulation_step=old["lifecycle"]["simulation_step"], save_id=str(save_id))
+            result = dict(branch_id=str(branch_id), snapshot_id=str(game["head_snapshot_id"]),
+                          simulation_step=old["lifecycle"]["simulation_step"], save_id=str(save_id))
+            if fivepoint_task_inbox.enabled(state.get('fivepoint', {})):
+                core = state['fivepoint']
+                # 锁段时，同一单位可能同时有本段输入和下一边界的改令。
+                current = fivepoint_task_inbox.latest(connection, game, through_second=core['step'] * 5)
+                future = fivepoint_task_inbox.latest(connection, game)
+                applied = {item['task_id'] for item in core.get('unit_assignments', {}).values()}
+                pending = {item['task_id']: item for item in current + future if item['task_id'] not in applied}
+                result['saved_task_inputs'] = sorted(pending.values(), key=lambda item: item['effective_second'])
+            return result
         elif kind == "restore_save":
             host_only(actor)
             require(old["lifecycle"]["phase"] != "finished", "GAME_FINISHED", "已结束对局只能只读复盘")
@@ -811,6 +1113,12 @@ class SandboxService:
             state["lifecycle"].update(phase="paused", controller_session_id=None)
             if fivepoint_service.enabled(state):
                 state['fivepoint']['playback_origin_step'] = state['fivepoint']['step']
+                if fivepoint_task_inbox.enabled(state['fivepoint']) and saved['save_kind'] == 'manual':
+                    checkpoint = connection.execute("SELECT result_payload FROM game_commands WHERE id=%s",
+                                                    (saved['source_command_id'],)).fetchone()
+                    inputs = (checkpoint['result_payload'] or {}).get('saved_task_inputs')
+                    if inputs is not None:
+                        state['fivepoint']['restored_inputs'] = inputs
                 if state['fivepoint'].get('planning_run', {}).get('active'):
                     from backend.fivepoint_engine import fail_planning
                     state['fivepoint'] = fail_planning(state['fivepoint'], 'red', 'PLANNING_RESTORED')
@@ -871,6 +1179,13 @@ class SandboxService:
                 if kind in ("configure_army", "deploy_army"):
                     raise ServiceError(409, "PREPARATION_REQUIRED", "测试规则仅允许在准备阶段整体提交兵营和编制")
                 if kind == "set_ready" and payload["ready"]:
+                    if fivepoint_service.preparing(state):
+                        own_units = [unit for unit in state['units'] if unit['side'] == actor]
+                        require(bool(own_units), 'ROSTER_EMPTY', '当前总册要求每方至少配置一个单位，允许单个兵种为0')
+                        kinds = {camp.get('unit_type') for camp in state['camps'] if camp['side'] == actor and camp.get('deployment_validated')}
+                        require(kinds == {'recon', 'ground', 'support'}, 'CAMP_REQUIRED', '当前总册要求本方三类兵营均已完成部署')
+                        require(not any(movement.is_garrisoned(state, unit) for unit in own_units),
+                                'FIVEPOINT_DEPLOYMENT_REQUIRED', '本方单位仍在兵营内，请先出营至合法预部署位置，再确认初始配置')
                     require(not any(route.get('deployment_test') and route['status'] in ('queued','moving','waiting')
                             and any(unit['unit_id']==route['unit_id'] and unit['side']==actor for unit in state['units'])
                             for route in state['routes']), 'TEST_MOVEMENT_ACTIVE', '请先停止或完成本方部署试走，再准备完成')
@@ -915,6 +1230,9 @@ class SandboxService:
                 state["lifecycle"]["controller_session_id"] = str(principal["session_id"])
             if kind in ("configure_army", "deploy_army", "move_unit", "set_tasks", "advance_step"):
                 world_revision += 1
+        if fivepoint_service.preparing(state):
+            fivepoint_service.clear_preparation_plans(state)
+            state['lifecycle']['phase'] = 'preparing'
         self._snapshot(connection, game["id"], branch_id, snapshot_id, state, revision, world_revision, command_id,
                        "fork" if kind == "restore_save" else "final" if state["lifecycle"]["phase"] == "finished" else "command")
         if round_record is not None:
@@ -972,7 +1290,7 @@ class SandboxService:
                 row = connection.execute("SELECT * FROM game_commands WHERE game_id=%s AND actor_member_id=%s AND origin_branch_id=%s AND request_key=%s",
                     (game_id, principal["member_id"], origin_branch_id, request_key)).fetchone()
             require(row is not None, "COMMAND_NOT_FOUND", "尚未查询到有权核对的已提交命令", 404)
-            return self._receipt(row, True)
+            return self._receipt(row, True, connection)
 
     def saves(self, game_id: str, bearer: str, offset: int = 0, limit: int = 50) -> dict:
         """主持人读取整局存档摘要，不下载全量快照。"""
@@ -1056,6 +1374,59 @@ class SandboxService:
             frame["capabilities"] = dict(read_only=True, can_control_time=False, can_review_proposal=False, can_save=False, can_manage_units=False)
             frame["save_status"] = dict(status="historical", snapshot_id=str(row["id"]))
             return frame
+
+    def fivepoint_round_frames(self, game_id: str, bearer: str, branch_id: UUID, from_step: int) -> dict:
+        """一次读取当前分支一轮内的确切步骤，并按请求者席位逐帧投影。"""
+        with self.settings.connect() as connection:
+            principal = self._principal(connection, bearer, game_id)
+            game = self._game(connection, game_id)
+            state = game['state_payload']
+            require(fivepoint_service.enabled(state) and branch_id == game['active_branch_id'],
+                    'PLAYBACK_BRANCH_CHANGED', '对局播放分支已变化')
+            core = state['fivepoint']
+            require(core.get('playback_origin_step', 0) <= from_step <= core['step'],
+                    'PLAYBACK_TIME_INVALID', '只能读取当前分支已提交的五点时刻')
+            end_step = min(core['step'], ((from_step - 1) // 12 + 1) * 12)
+            rows = connection.execute("""SELECT DISTINCT ON (simulation_step) id,simulation_step,state_payload,payload_sha256
+                FROM game_snapshots WHERE game_id=%s AND branch_id=%s AND simulation_step BETWEEN %s AND %s
+                ORDER BY simulation_step,revision DESC""", (game_id, branch_id, from_step, end_step)).fetchall()
+            expected = []
+            cursor = from_step
+            while cursor <= end_step:
+                expected.append(cursor)
+                cursor += step_span(core, cursor)
+            require([row['simulation_step'] for row in rows] == expected,
+                    'FRAME_NOT_FOUND', '未找到连续的已确认播放帧', 404)
+            frames = []
+            for row in rows:
+                require(row['payload_sha256'] == snapshot_hash(row['state_payload']),
+                        'SNAPSHOT_INTEGRITY_FAILED', '复盘内容校验失败', 500)
+                frame = self._project(game, principal, row['state_payload'])
+                frame.update(read_only=True, frame_snapshot_id=str(row['id']), frame_branch_id=str(branch_id))
+                frames.append(frame)
+            return dict(branch_id=str(branch_id), frames=frames)
+
+    def fivepoint_dispatch_history(self, game_id: str, bearer: str, branch_id: UUID) -> dict:
+        """从当前分支的轮次快照读取本方已签发记录，不推进播放或重新规划。"""
+        with self.settings.connect() as connection:
+            principal = self._principal(connection, bearer, game_id)
+            side = principal['role']
+            require(side in ('red', 'blue'), 'ROLE_FORBIDDEN', '只有红蓝席位可以查看本方调度记录', 403)
+            game = self._game(connection, game_id)
+            core = game['state_payload'].get('fivepoint') or {}
+            require(branch_id == game['active_branch_id'] and core.get('frozen', {}).get('control_mode') == 'auto',
+                    'PLAYBACK_BRANCH_CHANGED', '当前分支没有自动对抗调度记录')
+            origin = core.get('playback_origin_step', 0)
+            rows = connection.execute("""SELECT DISTINCT ON (simulation_step)
+                    state_payload #> ARRAY['fivepoint','last_dispatch',%s] AS dispatch
+                FROM game_snapshots WHERE game_id=%s AND branch_id=%s AND simulation_step BETWEEN %s AND %s
+                    AND (simulation_step %% 12 = 0 OR simulation_step=%s)
+                ORDER BY simulation_step,revision DESC""", (side, game_id, branch_id, origin, core['step'], origin)).fetchall()
+            records = {}
+            for record in [row['dispatch'] for row in rows] + [core.get('last_dispatch', {}).get(side)]:
+                if record and origin * 5 <= record['second'] <= core['step'] * 5:
+                    records[record['second']] = record
+            return dict(branch_id=str(branch_id), side=side, records=[records[second] for second in sorted(records)])
 
     def result(self, game_id: str, bearer: str) -> dict:
         """读取同一提交头的证据、算式、关键节点；旧演示仍不编造结果。"""
@@ -1141,6 +1512,10 @@ class SandboxService:
                     game = self._game(connection, row["id"])
                     principal = self._principal(connection, row["controller"], str(row["id"]), scheduler=True, pausing=True)
                     active = connection.execute("SELECT revoked_at IS NULL AND expires_at>clock_timestamp() AS active FROM access_sessions WHERE id=%s", (principal["session_id"],)).fetchone()["active"]
+                    if active and fivepoint_task_inbox.enabled(game['state_payload'].get('fivepoint', {})):
+                        from backend.fivepoint_round_worker import schedule_minute
+                        advanced += int(schedule_minute(self, connection, game, principal))
+                        continue
                     kind = "advance_step" if active else "pause"
                     request = CommandRequest(context=self._context(game, principal), command_type=kind, payload={})
                     request_key = uuid5(NAMESPACE_URL, f"tick/{game['id']}/{game['execution_epoch']}/{game['head_snapshot_id']}/{kind}")

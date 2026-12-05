@@ -1,0 +1,27 @@
+[
+  {
+    "question": "五点总册的时间和共同规划如何定义",
+    "expected_sources": [
+      "qf-01",
+      "qf-04"
+    ]
+  },
+  {
+    "question": "五点总分如何构成",
+    "expected_sources": [
+      "qf-02"
+    ]
+  },
+  {
+    "question": "当前地图为什么不能正式开战",
+    "expected_sources": [
+      "qf-08"
+    ]
+  },
+  {
+    "question": "模型密钥如何配置",
+    "expected_sources": [
+      "qf-09"
+    ]
+  }
+]

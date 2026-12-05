@@ -29,6 +29,10 @@ test-results/
 
 # 日志与编辑器临时文件
 *.log
+
+# 地图发布报告按当前检出目录和文件时间生成。
+/backend/Verification/fivepoint-map-release.json
+/backend/backend/Verification/fivepoint-map-release.json
 .idea/
 .vs/
 *.user

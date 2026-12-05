@@ -35,6 +35,12 @@ namespace Qiongtu.Sandbox.Editor
             var crossing = navigation.FindPath(red, blue);
             Check(crossing != null && crossing.Count > 10, "cross-river A* route");
             Check(crossing.All(navigation.IsWalkable), "path avoids blocked cells");
+            var captureLayout = SandboxCaptureLayout.Load(data);
+            var startPoint = captureLayout.points.Single(point => point.id == "P-02");
+            var bridgePoint = captureLayout.points.Single(point => point.id == "P-05");
+            var approach = navigation.FindPath(new Vector3(startPoint.x, 0, startPoint.z),
+                new Vector3(bridgePoint.x, 0, bridgePoint.z), 450000);
+            Check(approach != null && approach.All(navigation.IsWalkable), "小游戏从西岸到中央桥面使用可通行路径");
             SandboxMapBuilding bakedBuilding = data.buildings.First(building => building.damage == 0 && building.model == "Strategic_House_0");
             Check(!navigation.IsWalkable(new Vector3(bakedBuilding.x, 0, bakedBuilding.z)), "合批建筑占地被阻挡");
             foreach (var road in data.roads.Where(r => r.isBridge))

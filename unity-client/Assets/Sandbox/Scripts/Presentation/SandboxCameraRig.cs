@@ -52,12 +52,13 @@ namespace Qiongtu.Sandbox
         public bool TryMapPoint(Vector2 screen, out Vector3 point)
         {
             Ray ray = viewCamera.ScreenPointToRay(screen);
+            if (SandboxWorld.TryBridgeDeckHit(ray, out point)) return true;
             float height = 0; point = Vector3.zero;
             for (int i = 0; i < 8; i++)
             {
                 var plane = new Plane(Vector3.up, new Vector3(0, height, 0));
                 if (!plane.Raycast(ray, out float distance)) return false;
-                point = ray.GetPoint(distance); height = SandboxWorld.Surface(point.x, point.z).y;
+                point = ray.GetPoint(distance); height = SandboxWorld.GroundHeight(point.x, point.z);
             }
             return point.x >= 0 && point.x <= world.MapSize.x && point.z >= 0 && point.z <= world.MapSize.y;
         }
@@ -207,6 +208,21 @@ namespace Qiongtu.Sandbox
                 result = Mathf.Max(result, (corner.y - max.y * tanY * corner.z) / ((max.y - centre.y) * tanY));
             }
             return result * 1.12f;
+        }
+
+        /// <summary>将测试车起点和终点同时框入测试面板右侧的地图区域。</summary>
+        /// <param name="bounds">所有副本与目的地的显示范围。</param>
+        public void FrameMovementPreview(Bounds bounds)
+        {
+            CancelPointerGesture();
+            followedId = null;
+            elevatedFocus = true;
+            framingViewport = new Rect(.31f, .2f, .65f, .61f);
+            focus = bounds.center;
+            pitch = 60;
+            distance = FitDistance(bounds, Quaternion.Euler(pitch, yaw, 0), framingViewport);
+            ApplyCamera(false);
+            ViewChanged?.Invoke();
         }
 
         /// <summary>回到中央城市与跨河通路的初始总览；滚轮可继续缩小查看全图。</summary>

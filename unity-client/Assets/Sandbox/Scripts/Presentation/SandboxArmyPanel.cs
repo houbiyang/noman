@@ -24,6 +24,9 @@ namespace Qiongtu.Sandbox
         private float nextDeploymentMovement;
         private readonly List<SandboxServerPosition> movementWaypoints = new List<SandboxServerPosition>();
 
+        private bool UsesInitialDeploymentSlots => serverMode
+            && serverClient?.AuthorityView?.ruleset?.rule_version == "qinglan-fivepoint-custom-v1.1";
+
         private void OpenArmy()
         {
             if (settingsOverlay != null) { RequestCloseSettings(OpenArmy); return; }
@@ -58,7 +61,8 @@ namespace Qiongtu.Sandbox
             var footer = new VisualElement(); footer.AddToClassList("army-footer"); panel.Add(footer);
             var summary = new VisualElement(); summary.style.flexGrow = 1; footer.Add(summary);
             AddText(summary, "点击兵营卡片 → 在地图上拖动并放置", "army-footnote");
-            AddText(summary, "输入本次新增数量，从对应兵营生成单位；移动时出营", "army-footnote");
+            AddText(summary, UsesInitialDeploymentSlots ? "输入新增数量，新单位直接放到合法初始部署位"
+                : "输入本次新增数量，从对应兵营生成单位；移动时出营", "army-footnote");
         }
         private void BuildArmyCard(VisualElement parent, int index)
         {
@@ -247,7 +251,8 @@ namespace Qiongtu.Sandbox
             search.RegisterValueChangedCallback(change => { unitSearch = change.newValue; render(); }); render();
             var footer = new VisualElement(); footer.AddToClassList("army-footer"); armyOverlay.Add(footer);
             AddButton(footer, "关闭", CloseArmy, "army-switch");
-            AddText(footer, serverMode ? "当前席位数据 · 新增单位先在兵营待命，点击移动后出营" : "本机演示数据 · 可按输入数量从兵营出兵", "army-footnote");
+            AddText(footer, UsesInitialDeploymentSlots ? "当前席位数据 · 新增单位直接放到合法初始部署位"
+                : serverMode ? "当前席位数据 · 新增单位先在兵营待命，点击移动后出营" : "本机演示数据 · 可按输入数量从兵营出兵", "army-footnote");
             header.Q<Button>().Focus();
         }
         /// <summary>核对本次新增数量，再由当前席位的兵营生成单位。</summary>
@@ -260,8 +265,10 @@ namespace Qiongtu.Sandbox
             if (quantity < 1 || quantity > remaining) { Notify("本次出兵数量须为 1–" + remaining + "，请修改输入框"); return; }
             if (serverMode)
             {
-                SendServerCommand("spawn_from_barracks", new SandboxServerBarracksSpawn {
-                    side = ServerSide(armySide), unit_type = ServerType(type), quantity = quantity });
+                var payload = new SandboxServerBarracksSpawn {
+                    side = ServerSide(armySide), unit_type = ServerType(type), quantity = quantity };
+                serverRefreshPanel = true;
+                serverClient.SubmitDeployment("spawn_from_barracks", payload.side, payload.unit_type, payload);
                 return;
             }
             if (source.TrySpawnArmy(role, armySide, type, quantity, out string message))
@@ -402,7 +409,8 @@ namespace Qiongtu.Sandbox
         }
         private void HandleArmyMapClick(Vector3 point)
         {
-            if (serverMode && (!serverClient.Healthy || serverClient.HasPending || serverClient.Busy && pendingMoveId == null))
+            if (serverMode && (!serverClient.Healthy || !pendingArmyType.HasValue &&
+                (serverClient.HasPending || serverClient.Busy && pendingMoveId == null)))
             { Notify("请等待当前同步或提交结果，选址状态已保留"); return; }
             if (!world.TryBusinessPosition(point, out Vector2 position)) { Notify("请选择地图范围内的位置"); return; }
             if (pendingBattleAreaId != null)
@@ -426,7 +434,10 @@ namespace Qiongtu.Sandbox
                 {
                     var payload = new SandboxServerBarracks { side = ServerSide(pendingArmySide), unit_type = ServerType(type),
                         position = ServerPosition(position.x, position.y) };
-                    CancelArmyCommand(); SendServerCommand("place_barracks", payload); return;
+                    CancelArmyCommand();
+                    serverRefreshPanel = true;
+                    serverClient.SubmitDeployment("place_barracks", payload.side, payload.unit_type, payload);
+                    return;
                 }
                 if (!world.CanPlaceBarracks(type, pendingArmySide, position.x, position.y, out string placementMessage)) { Notify(placementMessage); return; }
                 if (!source.TryPlaceBarracks(role, pendingArmySide, type, position.x, position.y, out string message)) { Notify(message); return; }
@@ -498,6 +509,7 @@ namespace Qiongtu.Sandbox
             if (!serverMode || deploymentMovingUnit == null || serverClient.View == null) return;
             if (serverClient.View.clock.phase != "preparing" || !serverClient.Healthy) { deploymentMovingUnit = null; return; }
             if (serverClient.Busy || serverClient.HasPending || Time.unscaledTime < nextDeploymentMovement) return;
+            if (deploymentMovingUnit == submittedPreparationUnit && world.IsUnitAnimating(deploymentMovingUnit)) return;
             var routes = serverClient.View.movement_paths;
             bool active = ShouldAdvanceDeployment(routes, deploymentMovingUnit, deploymentMovingFormation, deploymentResumeWaiting);
             if (!active)

@@ -21,9 +21,9 @@ class RulebookTests(unittest.TestCase):
 
     def test_source_is_complete_and_pinned(self):
         source = self.value['source']
-        self.assertEqual(source['text'], (rulebook.ROOT / source['path']).read_text())
+        self.assertEqual(source['text'], (rulebook.ROOT / source['path']).read_text(encoding='utf-8'))
         self.assertEqual(hashlib.sha256(source['text'].encode()).hexdigest(), source['sha256'])
-        self.assertEqual(self.p['modules'], dict(main='1.1', terrain='1.0'))
+        self.assertEqual(self.p['modules'], dict(main='1.1', terrain='1.0', engagement='1.0'))
 
     def test_source_change_refuses_import(self):
         p = deepcopy(self.p)
@@ -34,10 +34,11 @@ class RulebookTests(unittest.TestCase):
 
     def test_tables_preserve_main_and_terrain(self):
         tables = self.value['source']['tables']
-        self.assertEqual(len(tables), 32)
+        self.assertEqual(len(tables), 35)
         for anchor in ('main-3', 'main-4-1', 'main-4-2', 'main-4-3', 'main-4-4',
                        'main-5-1', 'main-5-2', 'main-5-3', 'main-24-1',
-                       'terrain-3-1', 'terrain-4-2', 'terrain-7-2', 'terrain-10-1'):
+                       'terrain-3-1', 'terrain-4-2', 'terrain-7-2', 'terrain-10-1',
+                       'engagement-2', 'engagement-3', 'engagement-4'):
             self.assertIn(anchor, {t['anchor'] for t in tables})
         for table in tables:
             self.assertTrue(all(len(row) == len(table['columns']) for row in table['rows']), table['anchor'])
@@ -114,6 +115,20 @@ class RulebookTests(unittest.TestCase):
         playback=self.p['playback']
         self.assertEqual([playback[k] for k in ('initial_buffer_seconds','maximum_normal_buffer_seconds','resume_buffer_seconds')],[180,180,120])
         self.assertEqual([v['speed'] for v in playback['speed_bands']],[2,1,0.5,0])
+
+    def test_engagement_module_and_halt_parameters(self):
+        engagement = self.p['engagement']
+        self.assertEqual(engagement['module_version'], self.p['modules']['engagement'])
+        self.assertEqual(engagement['manifest_flag'], 'engagement-1.0')
+        self.assertTrue(engagement['enabled'])
+        self.assertTrue(engagement['explicit_task_precedence'])
+        self.assertTrue(engagement['same_weapon_parameters'])
+        self.assertTrue(engagement['engage_halt'])
+        self.assertEqual(engagement['engage_halt_scope'], 'moving_ground_without_task')
+        self.assertTrue(engagement['engage_halt_requires_weapon_ready'])
+        self.assertTrue(engagement['engage_halt_fire_same_step'])
+        self.assertTrue(engagement['engage_halt_never_pursues'])
+        self.assertIn('engagement-5', self.p['provenance']['engagement'])
 
     def test_bad_derived_values_rejected(self):
         for group,key,value in [('score','resource_max',31),('score','normalize_to_100',True),

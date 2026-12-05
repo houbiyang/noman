@@ -22,7 +22,46 @@ namespace Qiongtu.Sandbox
         public SandboxCombatActor CombatActor { get; private set; }
         private bool destroyed => CombatActor && CombatActor.Destroyed;
         public void SetDestroyed(bool value) { if (CombatActor) CombatActor.SetDestroyed(value); }
-        public bool IsMoving => path.Count > 0;
+        private SandboxPointActor pointActor;
+        private double pointActorSampledAt;
+        public bool IsMoving => path.Count > 0 || pointActor?.trace?.Length > 0
+            && Time.realtimeSinceStartupAsDouble - pointActorSampledAt < pointActor.trace[pointActor.trace.Length - 1].seconds;
+
+        /// <summary>用后端短时轨迹驱动当前位置；同一快照只登记一次。</summary>
+        /// <param name="actor">新的游戏位置快照，空值表示返回常规视图。</param>
+        public void SetPointGameActor(SandboxPointActor actor)
+        {
+            if (pointActor == actor) return;
+            pointActor = actor;
+            pointActorSampledAt = Time.realtimeSinceStartupAsDouble;
+            if (actor == null) return;
+            path.Clear();
+            confirmedRoute = false;
+            speed = confirmedPlaybackSpeed = 0;
+            initialized = true;
+            transform.position = SandboxWorld.Surface(actor.x, actor.z)
+                + Vector3.up * (IsAirborne ? ReconAltitude : GroundClearance);
+        }
+
+        /// <summary>沿后端已确认的路段和时间采样地图坐标。</summary>
+        /// <param name="actor">服务器计算的路径快照。</param>
+        /// <param name="elapsed">距服务器快照接收的播放时间。</param>
+        /// <returns>当前绘制所用的平面米制坐标。</returns>
+        private static Vector2 SamplePointGameTrace(SandboxPointActor actor, float elapsed)
+        {
+            var previous = new Vector2(actor.x, actor.z);
+            if (actor.trace == null) return previous;
+            float previousTime = 0;
+            foreach (var leg in actor.trace)
+            {
+                var next = new Vector2(leg.x, leg.z);
+                if (elapsed < leg.seconds)
+                    return Vector2.Lerp(previous, next, (elapsed - previousTime) / (leg.seconds - previousTime));
+                previous = next;
+                previousTime = leg.seconds;
+            }
+            return previous;
+        }
         public bool IsGarrisoned => garrisoned;
         private SandboxUnitType type;
         private Transform visual;
@@ -82,6 +121,7 @@ namespace Qiongtu.Sandbox
 
         public void Relocate(Vector3 position)
         {
+            pointActor = null;
             confirmedPlaybackSpeed = 0; confirmedReverse = false; confirmedRoute = false;
             path.Clear(); destination = position; transform.position = position; speed = 0; initialized = true;
             UpdateVisualPose(Time.time, false, 1);
@@ -115,12 +155,15 @@ namespace Qiongtu.Sandbox
         /// <summary>播放后端已经提交的行进轨迹，不生成下一步坐标或资源变化。</summary>
         /// <param name="trace">本次提交经过的世界坐标点。</param>
         /// <param name="reverse">是否保持车头朝向播放倒车。</param>
-        public void PlayConfirmedTrace(List<Vector3> trace, bool reverse)
+        /// <param name="durationSeconds">本段已确认轨迹的播放秒数，旧移动默认保持原节奏。</param>
+        public void PlayConfirmedTrace(List<Vector3> trace, bool reverse, float durationSeconds = .8f)
         {
             if (trace == null || trace.Count < 2) return;
             float length = 0;
-            for (int index = 1; index < trace.Count; index++) length += Vector3.Distance(trace[index - 1], trace[index]);
-            Relocate(trace[0]); confirmedReverse = reverse; confirmedPlaybackSpeed = Mathf.Max(1, length / .8f);
+            for (int index = 1; index < trace.Count; index++)
+                length += Vector2.Distance(new Vector2(trace[index - 1].x, trace[index - 1].z), new Vector2(trace[index].x, trace[index].z));
+            Relocate(trace[0]); confirmedReverse = reverse;
+            confirmedPlaybackSpeed = Mathf.Max(Mathf.Epsilon, length / Mathf.Max(.01f, durationSeconds));
             SetTarget(trace[trace.Count - 1], trace.GetRange(1, trace.Count - 1), true);
         }
 
@@ -161,10 +204,19 @@ namespace Qiongtu.Sandbox
         {
             if (garrisoned || Time.time < spawnAt) return;
             float dt = Time.deltaTime;
-            bool moving = path.Count > 0;
+            bool moving = IsMoving;
             speed = confirmedPlaybackSpeed > 0 ? confirmedPlaybackSpeed : Mathf.MoveTowards(speed, moving ? (type == SandboxUnitType.Recon ? 15 : type == SandboxUnitType.Ground ? 8 : 6) : 0, dt * 12);
             float traveled = 0;
             float frameDistance = speed * dt;
+            if (pointActor != null)
+            {
+                var position = SamplePointGameTrace(pointActor, (float)(Time.realtimeSinceStartupAsDouble - pointActorSampledAt));
+                Vector3 direction = new Vector3(position.x - transform.position.x, 0, position.y - transform.position.z);
+                if (direction.sqrMagnitude > .000001f)
+                    transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(direction), 110 * dt);
+                traveled = direction.magnitude;
+                transform.position += direction;
+            }
             while (path.Count > 0 && frameDistance > 0)
             {
                 Vector3 target = path.Peek();
@@ -180,7 +232,8 @@ namespace Qiongtu.Sandbox
                 Vector3 position = transform.position;
                 float segmentDistance = Vector2.Distance(new Vector2(before.x, before.z), new Vector2(position.x, position.z));
                 traveled += segmentDistance; frameDistance -= segmentDistance;
-                if (Vector2.Distance(new Vector2(target.x, target.z), new Vector2(position.x, position.z)) < 0.18f) path.Dequeue();
+                float arrivalTolerance = confirmedPlaybackSpeed > 0 ? .00001f : .18f;
+                if (Vector2.Distance(new Vector2(target.x, target.z), new Vector2(position.x, position.z)) < arrivalTolerance) path.Dequeue();
                 else break;
             }
             // Idle, restored and moving units all use the same surface-relative altitude.

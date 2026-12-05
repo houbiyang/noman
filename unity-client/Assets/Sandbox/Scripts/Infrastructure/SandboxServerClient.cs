@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Networking;
 #if UNITY_WEBGL && !UNITY_EDITOR
 using System.Runtime.InteropServices;
 #else
@@ -46,6 +47,8 @@ namespace Qiongtu.Sandbox
         private string automaticRole;
         private string queuedMovementKind;
         private object queuedMovementPayload;
+        private readonly List<(int generation, string branch, string kind, string side, string unitType, object payload)> deploymentQueue = new();
+        private SandboxServerBarracksSpawn submittingSpawn;
         private readonly List<SandboxClientLogEntry> recentLogs = new List<SandboxClientLogEntry>();
         private string lastConnectionIssue;
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -53,20 +56,54 @@ namespace Qiongtu.Sandbox
         private int webSequence;
         [DllImport("__Internal")]
         private static extern void SandboxBackendFetch(string receiver, int sequence, string url, string method, string token, string body, string key);
+        [DllImport("__Internal")]
+        private static extern void QiongtuReadDispatchHistory(string url, string token);
+
+        /// <summary>使用现有席位会话单独读取已签发历史，不占用对局命令连接。</summary>
+        /// <param name="branch">当前显示的五点分支。</param>
+        public void ReadAgentBoardHistory(string branch)
+        {
+            var authority = AuthorityView;
+            if (!Healthy || authority?.fivepoint?.control_mode != "auto" || authority.context?.branch_id != branch ||
+                (authority.role != "red" && authority.role != "blue")) return;
+            QiongtuReadDispatchHistory(endpoint + "/games/" + gameId + "/fivepoint/dispatch-history?branch_id=" +
+                Uri.EscapeDataString(branch), bearer);
+        }
 #endif
         public event Action Changed;
         public event Action<string> Feedback;
         public event Action<string, bool> CommandFinished;
+        /// <summary>最近一次已确认的命令失败原因，供命令完成回调显示。</summary>
+        public string LastCommandError { get; private set; }
+        public SandboxUnitAssignment LastTaskReceipt { get; private set; }
         public event Action LogChanged;
         public IReadOnlyList<SandboxClientLogEntry> RecentLogs => recentLogs;
         public SandboxServerView View { get; private set; }
         public SandboxServerView AuthorityView { get; private set; }
         private readonly SandboxFivepointPlayback fivepointPlayback = new SandboxFivepointPlayback();
+        private string previousPlaybackKey;
+        private int previousPlayedStep;
+        private int? fivepointSeekStep;
+        public int FivepointSeekRevision { get; private set; }
+        public bool FivepointSeekPending => fivepointSeekStep.HasValue;
+        private readonly Dictionary<int, SandboxServerView> fivepointFrames = new Dictionary<int, SandboxServerView>();
+        private SandboxServerView segmentTarget;
+        /// <summary>当前动画段的运动依据，结算数据仍取已播放的视图。</summary>
+        public SandboxServerView FivepointSegmentTarget => segmentTarget;
+        public SandboxFivepointPlayback PlaybackTiming => fivepointPlayback;
+        /// <summary>当前播放须等待本轮剩余结果。</summary>
+        public bool FivepointWaitingForRound => View?.fivepoint != null && !IsFivepointFinished(View)
+            && segmentTarget == null;
         public bool FivepointAutomatic { get; private set; }
         public int ConnectionGeneration { get; private set; }
         public bool Busy { get; private set; }
         public bool Healthy { get; private set; }
         public bool HasPending => pendingBody != null || queuedMovementKind != null;
+        /// <summary>提交未返回可确认结果，客户端正在按原请求核对回执。</summary>
+        public bool IsCheckingCommandReceipt => pendingBody != null && commandReceiptUncertain;
+        private bool commandReceiptUncertain;
+        /// <summary>主持人连接空闲时可以创建新对局。</summary>
+        public bool CanStartNewGame => Healthy && !Busy && !HasPending && View?.role == "host";
         public string Status { get; private set; } = "尚未连接后端";
 
         /// <summary>保留最近一百条公开摘要，避免轮询和长时间运行占用无限内存。</summary>
@@ -91,6 +128,7 @@ namespace Qiongtu.Sandbox
             if (Busy || HasPending || (role != "red" && role != "blue" && role != "host")) return false;
             ConnectionGeneration++;
             automaticRole = role; endpoint = null; bearer = null; gameId = null; View = null; Healthy = false;
+            ResetFivepointPlayback(null);
             Status = "正在自动接入后端…";
             AddLog("开始接入本机后端 · " + role, SandboxClientLogCategory.Connection);
             StartCoroutine(AutomaticConnect());
@@ -101,11 +139,7 @@ namespace Qiongtu.Sandbox
         private IEnumerator AutomaticConnect()
         {
             Busy = true; Changed?.Invoke();
-            string origin = "http://127.0.0.1:18766";
-            if (Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out Uri page)
-                && page.Scheme == "http" && (page.Host == "127.0.0.1" || page.Host == "localhost"))
-                origin = page.GetLeftPart(UriPartial.Authority);
-            yield return Request("POST", origin + "/api/local-session",
+            yield return Request("POST", LocalLaunchOrigin() + "/api/local-session",
                 JsonUtility.ToJson(new SandboxServerLaunchInput { role = automaticRole, map_hash = mapHash, capture_layout_sha256 = SandboxCaptureLayout.ContentHash }), null, null);
             SandboxServerLaunch launch = responseCode == 200 ? ReadJson<SandboxServerLaunch>() : null;
             Busy = false;
@@ -116,6 +150,45 @@ namespace Qiongtu.Sandbox
                 nextPoll = Time.realtimeSinceStartup + 3;
                 Changed?.Invoke();
             }
+        }
+
+        /// <summary>通过当前主持人席位创建新局；取得有效接入信息后才切换连接。</summary>
+        /// <param name="created">新局接入开始后的界面回调。</param>
+        public void StartNewGame(Action created)
+        {
+            if (!CanStartNewGame) { Feedback?.Invoke("请等待主持人连接同步后重试"); return; }
+            StartCoroutine(StartNewGameRequest(created));
+        }
+
+        /// <summary>沿用本机网页接入地址，在原对局有效时提交创建请求。</summary>
+        /// <param name="created">新局接入开始后的界面回调。</param>
+        /// <returns>等待本机服务返回新席位的协程。</returns>
+        private IEnumerator StartNewGameRequest(Action created)
+        {
+            Busy = true; Changed?.Invoke();
+            var input = new SandboxServerNewGameInput { game_id = gameId, map_hash = mapHash, capture_layout_sha256 = SandboxCaptureLayout.ContentHash };
+            yield return Request("POST", LocalLaunchOrigin() + "/api/local-new-game", JsonUtility.ToJson(input), null, bearer);
+            var launch = responseCode == 200 ? ReadJson<SandboxServerLaunch>() : null;
+            Busy = false;
+            if (launch?.role == "host" && launch.game_id != input.game_id && Connect(launch.api_url, launch.game_id, launch.access_token))
+            {
+                FivepointAutomatic = false;
+                created?.Invoke();
+                yield break;
+            }
+            nextPoll = Time.realtimeSinceStartup + 1;
+            Feedback?.Invoke(ReadJson<SandboxServerReceipt>()?.error?.message ?? "新对局暂未接入，请重试");
+            Changed?.Invoke();
+        }
+
+        /// <summary>网页使用当前本机来源，编辑器使用默认本机接入地址。</summary>
+        /// <returns>本机接入服务的 HTTP 来源。</returns>
+        private static string LocalLaunchOrigin()
+        {
+            if (Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out Uri page)
+                && page.Scheme == "http" && (page.Host == "127.0.0.1" || page.Host == "localhost"))
+                return page.GetLeftPart(UriPartial.Authority);
+            return "http://127.0.0.1:18766";
         }
 
         /// <summary>显式绑定单个席位，凭据只保留在当前进程内存。</summary>
@@ -130,6 +203,7 @@ namespace Qiongtu.Sandbox
             { Feedback?.Invoke("请填写本机 /api/v1 地址、有效对局 UUID 和席位令牌"); return false; }
             ConnectionGeneration++;
             endpoint = api.TrimEnd('/'); gameId = Guid.Parse(targetGame).ToString(); bearer = accessToken.Trim(); View = null; Healthy = false;
+            ResetFivepointPlayback(null);
             StartCoroutine(Refresh());
             return true;
         }
@@ -139,6 +213,43 @@ namespace Qiongtu.Sandbox
 
         /// <summary>以原键和原正文核对未明确完成的命令，禁止自动改键重发。</summary>
         public void RetryPending() { if (!Busy && HasPending) StartCoroutine(Commit()); }
+
+        /// <summary>记住玩家确认的部署操作，等原命令得到回执后按顺序提交。</summary>
+        /// <param name="kind">放置兵营或新增单位的命令类型。</param>
+        /// <param name="side">部署阵营。</param>
+        /// <param name="unitType">兵营对应的兵种。</param>
+        /// <param name="payload">点击时确定的坐标或新增数量。</param>
+        public void SubmitDeployment(string kind, string side, string unitType, object payload)
+        {
+            if (!Healthy || View?.context == null || View.clock?.phase != "preparing")
+            { Feedback?.Invoke("请在连接正常的准备阶段部署"); return; }
+            int index = deploymentQueue.FindIndex(item => item.generation == ConnectionGeneration
+                && item.branch == View.context.branch_id && item.kind == kind && item.side == side && item.unitType == unitType);
+            var entry = (ConnectionGeneration, View.context.branch_id, kind, side, unitType, payload);
+            if (kind == "spawn_from_barracks" && (index >= 0 || pendingCommandType == kind
+                && submittingSpawn?.side == side && submittingSpawn.unit_type == unitType))
+            { Feedback?.Invoke("出兵请求已接收，请等待本次结果"); return; }
+            if (index >= 0) deploymentQueue[index] = entry;
+            else deploymentQueue.Add(entry);
+            if (!SubmitNextDeployment())
+                Feedback?.Invoke(kind == "place_barracks" ? "已记住兵营落点，当前请求结束后自动放置" : "已记住出兵数量，当前请求结束后自动提交");
+        }
+
+        /// <summary>连接空闲后使用同一对局分支的最新快照提交一项部署。</summary>
+        /// <returns>已处理一项排队操作时返回真。</returns>
+        private bool SubmitNextDeployment()
+        {
+            if (deploymentQueue.Count == 0 || Busy || HasPending) return false;
+            var entry = deploymentQueue[0];
+            deploymentQueue.RemoveAt(0);
+            if (!Healthy || ConnectionGeneration != entry.generation || View?.context?.branch_id != entry.branch
+                || View?.clock?.phase != "preparing")
+            { Feedback?.Invoke("连接、对局或阶段已变化，原部署已取消"); return true; }
+            Feedback?.Invoke(entry.kind == "place_barracks" ? "正在校验兵营落点" : "正在提交出兵请求");
+            submittingSpawn = entry.payload as SandboxServerBarracksSpawn;
+            Command(entry.kind, entry.payload);
+            return true;
+        }
 
         /// <summary>提交严格类型的内部载荷，在收据明确之前不修改地图。</summary>
         public void Command(string kind, object payload = null, SandboxServerContext basis = null)
@@ -155,6 +266,7 @@ namespace Qiongtu.Sandbox
             pendingKey = Guid.NewGuid().ToString();
             pendingCommandType = kind;
             pendingBranchId = context.branch_id;
+            commandReceiptUncertain = false;
             AddLog("提交命令 · " + kind, SandboxClientLogCategory.Command);
             StartCoroutine(Commit());
         }
@@ -172,12 +284,6 @@ namespace Qiongtu.Sandbox
             StartCoroutine(ArchiveRequest("/archives?offset=" + offset + "&limit=20&search=" + Uri.EscapeDataString(search ?? "") + "&phase=" + phase, text => completed?.Invoke(text == null ? null : JsonUtility.FromJson<SandboxServerArchiveList>(text))));
         }
 
-        public void LoadArchive(string id, Action<SandboxServerArchiveDetail> completed)
-        {
-            if (Busy || HasPending || !Healthy || View == null || !Guid.TryParse(id, out _)) { completed?.Invoke(null); return; }
-            StartCoroutine(ArchiveRequest("/archives/" + id, text => completed?.Invoke(text == null ? null : JsonUtility.FromJson<SandboxServerArchiveDetail>(text))));
-        }
-
         /// <summary>主持人专属只读接口；复用串行GET，不创建命令/存档。</summary>
         public bool LoadBattleReplayIndex(Action<SandboxReplayIndex> completed)
         {
@@ -192,10 +298,40 @@ namespace Qiongtu.Sandbox
             return true;
         }
 
+        /// <summary>读取当前席位已结算的一帧，供阶段任务查看，不移动播放游标。</summary>
+        /// <param name="step">已提交的完整步编号。</param>
+        /// <param name="completed">读取结果；响应无效时返回空值。</param>
+        /// <returns>是否已经开始读取。</returns>
+        public bool LoadFivepointTaskFrame(int step, Action<SandboxFivepointView> completed)
+        {
+            var authority = AuthorityView;
+            if (Busy || HasPending || !Healthy || authority?.fivepoint?.persistent_tasks != true
+                || step < authority.fivepoint.playback_origin_step || step > authority.fivepoint.step) return false;
+            StartCoroutine(ArchiveRequest("/fivepoint/frame?simulation_step=" + step, json =>
+            {
+                var frame = json == null ? null : ReadReplayJson<SandboxServerView>(json);
+                if (frame != null) SandboxServerProjection.NormalizeMissingPlan(frame, json);
+                bool valid = frame?.fivepoint?.step == step && frame.context?.branch_id == authority.context.branch_id
+                    && frame.role == authority.role && SandboxServerProjection.Validate(frame, gameId, mapId, mapHash).Length == 0;
+                completed(valid ? frame.fivepoint : null);
+            }));
+            return true;
+        }
+
         private static T ReadReplayJson<T>(string text) where T : class
         {
             try { return JsonUtility.FromJson<T>(text); }
             catch (ArgumentException) { return null; }
+        }
+
+        /// <summary>读取当前席位指定单位的一次地图显示测试回执。</summary>
+        /// <param name="unitId">本方已部署的单位编号。</param>
+        /// <param name="completed">返回服务器回执；失败时传入空值。</param>
+        public void PreviewDisplayReceipt(string unitId, Action<SandboxDisplayTestReceipt> completed)
+        {
+            if (Busy || HasPending || !Healthy) { completed(null); return; }
+            StartCoroutine(ArchiveRequest("/preparation/receipt-preview?unit_id=" + Uri.EscapeDataString(unitId),
+                json => completed(json == null ? null : ReadReplayJson<SandboxDisplayTestReceipt>(json))));
         }
 
         private IEnumerator ArchiveRequest(string path, Action<string> completed)
@@ -238,6 +374,8 @@ namespace Qiongtu.Sandbox
         /// <summary>按现实时间轮询，浏览器恢复前台时读取最新头，不自行补演示步。</summary>
         private void Update()
         {
+            PlayBufferedFivepoint();
+            if (SubmitNextDeployment()) return;
             if (automaticRole != null && endpoint == null && !Busy && Time.realtimeSinceStartup >= nextPoll)
             { StartCoroutine(AutomaticConnect()); return; }
             if (endpoint != null && !Busy && Time.realtimeSinceStartup >= nextPoll)
@@ -262,14 +400,23 @@ namespace Qiongtu.Sandbox
                 if (Healthy) Command(kind, payload);
                 else Feedback?.Invoke("连接未恢复，移动目标未提交，请重试");
             }
-            if (FivepointAutomatic && Healthy && !Busy && !HasPending && AuthorityView?.role == "host")
+            bool taskClock = AuthorityView?.fivepoint?.persistent_tasks == true && AuthorityView.fivepoint.phase == "running";
+            if ((taskClock || FivepointAutomatic && AuthorityView?.role == "host") && Healthy && !Busy && !HasPending)
             {
                 SandboxFivepointView current = AuthorityView.fivepoint;
                 if (current?.phase == "technical_pause" || current?.phase == "finished") FivepointAutomatic = false;
-                else if (current != null && (current.step % 12 != 0 || current.second - fivepointPlayback.PlayedStep * 5 <= 120))
+                else if (taskClock && current.round_job_status == "failed") yield break;
+                else if (current?.round_job_status == "failed")
+                {
+                    FivepointAutomatic = false;
+                    Feedback?.Invoke(current.round_job_error ?? "轮次计算失败，请重试");
+                }
+                else if (CanPrepareFivepointRound(current))
                 {
                     if (current.phase == "planning" && !current.planning_active && !current.planning_completed) PlanFivepoint();
-                    else if (current.phase == "paused" || current.phase == "running") StartCoroutine(AdvanceFivepointRound());
+                    else if ((current.phase == "paused" || current.phase == "running")
+                        && current.round_job_status != "queued" && current.round_job_status != "running")
+                        StartCoroutine(AdvanceFivepointRound());
                 }
             }
         }
@@ -282,6 +429,7 @@ namespace Qiongtu.Sandbox
             SandboxServerReceipt receipt = responseCode >= 200 && responseCode < 500 ? ReadJson<SandboxServerReceipt>() : null;
             if (responseCode == 0 || responseCode >= 500 || (responseCode >= 200 && responseCode < 300 && receipt?.status != "succeeded" && receipt?.status != "rejected"))
             {
+                commandReceiptUncertain = true;
                 Status = "命令结果待核对；正在自动查询原请求";
                 AddLog("命令 " + pendingCommandType + " · 结果待核对 · HTTP " + commandCode, SandboxClientLogCategory.Command, true);
                 Feedback?.Invoke(Status);
@@ -298,6 +446,8 @@ namespace Qiongtu.Sandbox
                 PublishResponse();
                 if (Healthy && AuthorityView?.fivepoint != null) yield return RefreshFivepointFrame();
                 Feedback?.Invoke(message);
+                LastCommandError = succeeded ? null : message;
+                LastTaskReceipt = succeeded ? receipt.result : null;
                 CommandFinished?.Invoke(commandType, succeeded);
                 pendingCommandType = null;
             }
@@ -324,6 +474,8 @@ namespace Qiongtu.Sandbox
                 PublishResponse();
                 if (Healthy && AuthorityView?.fivepoint != null) yield return RefreshFivepointFrame();
                 Feedback?.Invoke(message);
+                LastCommandError = succeeded ? null : message;
+                LastTaskReceipt = succeeded ? receipt.result : null;
                 CommandFinished?.Invoke(commandType, succeeded);
                 pendingCommandType = null;
             }
@@ -379,6 +531,116 @@ namespace Qiongtu.Sandbox
             completed?.Invoke(error == null ? result : null, error);
         }
 
+        [Serializable] private sealed class AgentTestInput { public string task; }
+        [Serializable] private sealed class PointGameInput { public string text, unit_id, branch_id, request_id; }
+
+        /// <summary>提交地图占点游戏输入，独立等待回执以保留正常视图轮询。</summary>
+        /// <param name="text">玩家手写指令。</param>
+        /// <param name="identity">本方选中的模型标识。</param>
+        /// <param name="completed">请求结束时传回错误或空值。</param>
+        /// <returns>等待游戏服务回执的协程。</returns>
+        public IEnumerator SendPointGameText(string text, string identity, Action<string> completed)
+        {
+            var input = new PointGameInput { text = text, unit_id = identity, branch_id = AuthorityView.context.branch_id,
+                request_id = Guid.NewGuid().ToString() };
+            using (var request = new UnityWebRequest(endpoint + "/games/" + gameId + "/map-point-game", "POST"))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(JsonUtility.ToJson(input)));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                request.SetRequestHeader("Authorization", "Bearer " + bearer);
+                request.timeout = 180; request.redirectLimit = 0;
+                yield return request.SendWebRequest();
+                completed(request.result == UnityWebRequest.Result.Success ? null :
+                    ReadAgentTestReply<SandboxServerReceipt>(request.downloadHandler.text)?.error?.message ?? "连接中断，请核对地图状态。");
+            }
+        }
+        [Serializable] public sealed class RollCallOrder { public string action, side, branch_id; public string[] unit_ids; }
+        /// <summary>独立仓储测试的车辆、实交数量与两个仓库的结算回执。</summary>
+        [Serializable] public sealed class WarehouseReceipt
+        {
+            public string side, branch_id, status, vehicle, reason;
+            public int requested, delivered, source_before, source_after, destination_before, destination_after;
+        }
+
+        /// <summary>提交普通物资配送任务并验证回执所属席位和分支。</summary>
+        /// <param name="task">用户输入的普通物资配送任务。</param>
+        /// <param name="completed">返回仓库执行结果或失败原因。</param>
+        /// <returns>等待仓储测试请求的协程。</returns>
+        public IEnumerator RunWarehouseDelivery(string task, Action<WarehouseReceipt, string> completed)
+        {
+            var basis = AuthorityView;
+            yield return PostAgentTest("warehouse-delivery", task, (body, error) => {
+                if (error != null) { completed(null, error); return; }
+                var receipt = ReadAgentTestReply<WarehouseReceipt>(body);
+                if (receipt == null || receipt.side != basis.role || receipt.branch_id != basis.context.branch_id
+                    || string.IsNullOrEmpty(receipt.status))
+                { completed(null, "配送回执无效或与当前席位不符"); return; }
+                completed(receipt, null);
+            });
+        }
+
+        /// <summary>独立等待本方点名指令，让普通视图轮询继续刷新地图。</summary>
+        /// <param name="task">用户输入的点名任务。</param>
+        /// <param name="completed">返回当前分支的点名指令或可显示的错误。</param>
+        public IEnumerator RollCall(string task, Action<RollCallOrder, string> completed)
+        {
+            var basis = AuthorityView;
+            yield return PostAgentTest("roll-call", task, (body, error) => {
+                if (error != null) { completed(null, error); return; }
+                var order = ReadAgentTestReply<RollCallOrder>(body);
+                if (order?.action != "roll_call" || order.side != basis.role || order.branch_id != basis.context.branch_id
+                    || order.unit_ids == null || order.unit_ids.Length == 0)
+                { completed(null, "点名响应与当前阵营或分支不符"); return; }
+                completed(order, null);
+            });
+        }
+
+        /// <summary>读取智能体测试接口返回的 JSON。</summary>
+        /// <typeparam name="T">预期回执类型。</typeparam>
+        /// <param name="body">接口响应正文。</param>
+        /// <returns>解析后的回执，正文无效时返回空值。</returns>
+        private static T ReadAgentTestReply<T>(string body) where T : class
+        {
+            try { return JsonUtility.FromJson<T>(body); }
+            catch (ArgumentException) { return null; }
+        }
+
+        /// <summary>使用当前席位凭据等待一次独立测试请求。</summary>
+        /// <param name="route">调用方固定的测试路由。</param>
+        /// <param name="task">用户确认的中文指令。</param>
+        /// <param name="completed">返回原始回执或可读错误。</param>
+        /// <returns>等待服务器处理的协程。</returns>
+        private IEnumerator PostAgentTest(string route, string task, Action<string, string> completed)
+        {
+            var basis = AuthorityView;
+            if (!Healthy || basis?.fivepoint == null || (basis.role != "red" && basis.role != "blue"))
+            { completed(null, "请先连接本方五点对局"); yield break; }
+            using (var request = new UnityWebRequest(endpoint + "/games/" + gameId + "/agents/" + route, "POST"))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(JsonUtility.ToJson(new AgentTestInput { task = task })));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.timeout = 135;
+                request.redirectLimit = 0;
+                request.SetRequestHeader("Content-Type", "application/json");
+                request.SetRequestHeader("Authorization", "Bearer " + bearer);
+                yield return request.SendWebRequest();
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    var body = request.downloadHandler.text;
+                    string detail = null;
+                    if (!string.IsNullOrEmpty(body) && body.TrimStart().StartsWith("{"))
+                    {
+                        try { detail = JsonUtility.FromJson<SandboxServerReceipt>(body)?.error?.message; }
+                        catch (ArgumentException) { }
+                    }
+                    completed(null, detail ?? ("请求失败 · " + (request.responseCode == 0 ? "连接中断或等待超时" : "HTTP " + request.responseCode)));
+                    yield break;
+                }
+                completed(request.downloadHandler.text, null);
+            }
+        }
+
         private IEnumerator Fetch(string method, string path, string body, string requestKey)
         {
             yield return Request(method, endpoint + "/games/" + gameId + path, body, requestKey, bearer);
@@ -405,7 +667,8 @@ namespace Qiongtu.Sandbox
             using (var request = new HttpRequestMessage(new HttpMethod(method), url))
             {
                 if (!string.IsNullOrEmpty(accessToken)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-                else request.Headers.TryAddWithoutValidation("Origin", new Uri(url).GetLeftPart(UriPartial.Authority));
+                if (string.IsNullOrEmpty(accessToken) || url.EndsWith("/api/local-new-game", StringComparison.Ordinal))
+                    request.Headers.TryAddWithoutValidation("Origin", new Uri(url).GetLeftPart(UriPartial.Authority));
                 if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
                 if (requestKey != null) request.Headers.Add("Idempotency-Key", requestKey);
                 var sending = client.SendAsync(request);
@@ -440,7 +703,11 @@ namespace Qiongtu.Sandbox
             {
                 Healthy = false; Status = PublicError();
                 if (lastConnectionIssue != Status) { lastConnectionIssue = Status; AddLog("状态读取失败 · HTTP " + responseCode + " · " + Status, SandboxClientLogCategory.Connection, true); }
-                if (responseCode == 401 || responseCode == 403 || responseCode == 404) View = null;
+                if (responseCode == 401 || responseCode == 403 || responseCode == 404)
+                {
+                    View = null;
+                    ResetFivepointPlayback(null);
+                }
                 if (responseCode == 401 && automaticRole != null && !HasPending)
                 { endpoint = null; bearer = null; gameId = null; }
                 return;
@@ -455,32 +722,220 @@ namespace Qiongtu.Sandbox
                 if (lastConnectionIssue != Status) { lastConnectionIssue = Status; AddLog("状态校验失败 · " + Status, SandboxClientLogCategory.Connection, true); }
                 return;
             }
+            if (candidate.fivepoint == null)
+            {
+                if (AuthorityView?.fivepoint != null) ResetFivepointPlayback(null);
+                View = candidate;
+            }
+            else if (AuthorityView?.fivepoint == null || AuthorityView.context.branch_id != candidate.context.branch_id)
+            {
+                ResetFivepointPlayback(candidate);
+                View = null;
+            }
             AuthorityView = candidate;
-            if (candidate.fivepoint == null) View = candidate;
-            else if (View?.context?.branch_id != candidate.context.branch_id || View.fivepoint == null) View = null;
             Status = HasPending ? "后端已同步；原命令结果仍待核对" : "已连接后端 · PostgreSQL 已持久化";
             lastConnectionIssue = null;
             if (!wasHealthy) AddLog("后端连接正常 · 状态已同步", SandboxClientLogCategory.Connection);
         }
 
-        /// <summary>读取统一播放帧，所有单位、任务、比分和终局同时切换。</summary>
-        /// <returns>等待只读历史投影完成的协程。</returns>
-        private IEnumerator RefreshFivepointFrame()
+        /// <summary>切换连接时只保留已播放步数，新席位重新读取自己的画面。</summary>
+        /// <param name="candidate">通过校验的新视图，断开连接时为空。</param>
+        private void ResetFivepointPlayback(SandboxServerView candidate)
         {
-            int target = fivepointPlayback.TargetStep(AuthorityView, Time.realtimeSinceStartupAsDouble);
-            yield return Fetch("GET", "/fivepoint/frame?simulation_step=" + target, null, null);
-            SandboxServerView frame = responseCode == 200 ? ReadJson<SandboxServerView>() : null;
-            if (frame != null && frame.fivepoint != null && frame.fivepoint.step == target
-                && frame.context.branch_id == AuthorityView.context.branch_id
-                && SandboxServerProjection.Validate(frame, gameId, mapId, mapHash).Length == 0)
+            if (AuthorityView?.fivepoint != null)
             {
-                View = frame;
-                fivepointPlayback.ConfirmFrame(frame.context.branch_id, target, AuthorityView.fivepoint.step, Time.realtimeSinceStartupAsDouble);
+                previousPlaybackKey = PlaybackPositionKey(AuthorityView);
+                previousPlayedStep = fivepointPlayback.PlayedStep;
             }
-            else { Healthy = false; Status = "播放帧读取失败，保留最后确认画面"; }
+            AuthorityView = candidate;
+            fivepointFrames.Clear();
+            fivepointSeekStep = null;
+            segmentTarget = null;
+            int origin = candidate?.fivepoint?.playback_origin_step ?? 0;
+            int played = origin;
+            if (candidate?.fivepoint != null)
+            {
+                string key = PlaybackPositionKey(candidate);
+                if (key == previousPlaybackKey) played = previousPlayedStep;
+                else if (candidate.fivepoint.persistent_tasks)
+                {
+                    if (PlayerPrefs.HasKey(key)) played = PlayerPrefs.GetInt(key);
+                    else
+                    {
+                        // 旧版按席位保存，首次升级沿用本分支已观看的最远完整步。
+                        played = Mathf.Max(origin, PlayerPrefs.GetInt(key + ".red"), PlayerPrefs.GetInt(key + ".blue"),
+                            PlayerPrefs.GetInt(key + ".host"));
+                    }
+                }
+                played = Mathf.Clamp(played, origin, candidate.fivepoint.step);
+            }
+            fivepointPlayback.Reset(candidate?.context?.branch_id, played);
         }
 
-        /// <summary>主持人发起共同计算，观看位置只控制缓存，不提供私有计划。</summary>
+        /// <summary>红方、蓝方和主持人共用同一对局分支的播放位置。</summary>
+        /// <param name="view">已校验的席位视图。</param>
+        /// <returns>仅由对局和分支标识组成的播放位置存储键。</returns>
+        private static string PlaybackPositionKey(SandboxServerView view)
+            => $"fivepoint.played.{view.context.game_id}.{view.context.branch_id}";
+
+        private int BufferedThrough()
+        {
+            int step = fivepointPlayback.PlayedStep;
+            int next = AuthorityView.fivepoint.NextFrameStep(step);
+            while (fivepointFrames.ContainsKey(next))
+            {
+                step = next;
+                next = AuthorityView.fivepoint.NextFrameStep(step);
+            }
+            return step;
+        }
+
+        private void PlayBufferedFivepoint()
+        {
+            if (AuthorityView?.fivepoint == null || FivepointSeekPending) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (View?.fivepoint == null)
+            {
+                if (AuthorityView.fivepoint.persistent_tasks)
+                    fivepointPlayback.ObservePlayback(now, AuthorityView.fivepoint.phase == "running", true, false);
+                return;
+            }
+            int bufferedThrough = BufferedThrough();
+            int step = fivepointPlayback.TargetStep(AuthorityView, now, bufferedThrough);
+            bool changed = step != View.fivepoint.step;
+            if (changed && fivepointFrames.TryGetValue(step, out SandboxServerView frame))
+            {
+                fivepointFrames.Remove(View.fivepoint.step);
+                View = frame;
+                fivepointPlayback.ConfirmFrame(frame.context.branch_id, step);
+                PersistFivepointPlayback();
+                fivepointPlayback.TargetStep(AuthorityView, now, bufferedThrough);
+            }
+            if (step == AuthorityView.fivepoint.step && IsFivepointFinished(AuthorityView) && !IsFivepointFinished(View))
+            {
+                View = AuthorityView;
+                changed = true;
+            }
+            SandboxServerView next = null;
+            if (fivepointPlayback.Rate > 0) fivepointFrames.TryGetValue(AuthorityView.fivepoint.NextFrameStep(fivepointPlayback.PlayedStep), out next);
+            if (AuthorityView.fivepoint.persistent_tasks)
+            {
+                bool active = AuthorityView.fivepoint.phase == "running" ||
+                    (IsFivepointFinished(AuthorityView) && !IsFivepointFinished(View));
+                bool moving = next?.movement_paths != null &&
+                    Array.Exists(next.movement_paths, path => path?.points != null && path.points.Length > 1);
+                fivepointPlayback.ObservePlayback(now, active, next == null, moving);
+            }
+            if (changed || segmentTarget != next)
+            {
+                segmentTarget = next;
+                Changed?.Invoke();
+            }
+        }
+
+        private static bool IsFivepointFinished(SandboxServerView frame)
+            => !string.IsNullOrEmpty(frame?.fivepoint?.result?.reason);
+
+        private void PersistFivepointPlayback()
+        {
+            if (!AuthorityView.fivepoint.persistent_tasks) return;
+            PlayerPrefs.SetInt(PlaybackPositionKey(AuthorityView), fivepointPlayback.PlayedStep);
+            PlayerPrefs.Save();
+        }
+
+        /// <summary>安排从已结算的轮次重新读取本席位的播放画面。</summary>
+        /// <param name="round">从一开始编号的起始轮。</param>
+        public void SeekFivepointRound(int round)
+        {
+            if (!Healthy || View?.fivepoint?.control_mode != "auto" || AuthorityView?.fivepoint?.control_mode != "auto"
+                || View.context?.branch_id != AuthorityView.context?.branch_id || FivepointSeekPending) return;
+            if (!SandboxFivepointPlayback.TryRoundStart(AuthorityView.fivepoint, round, out int step))
+            {
+                Feedback?.Invoke("该轮还没有可播放的结果");
+                return;
+            }
+            fivepointSeekStep = step;
+            nextPoll = 0;
+            Changed?.Invoke();
+        }
+
+        /// <summary>修改本机对局动画的观看倍率。</summary>
+        /// <param name="speed">从下一段动画开始使用的倍率。</param>
+        public void SetFivepointPlaybackSpeed(double speed)
+        {
+            if (View?.fivepoint?.control_mode == "auto" && fivepointPlayback.SelectSpeed(speed)) Changed?.Invoke();
+        }
+
+        private bool CanPrepareFivepointRound(SandboxFivepointView current)
+            => current != null && fivepointPlayback.PlayedStep <= current.step
+                && (current.control_mode == "auto" || current.step / 12 <= fivepointPlayback.PlayedStep / 12 + 1);
+
+        /// <summary>一次预取本轮尚未缓存的角色投影，最多保留当前轮及下一轮。</summary>
+        private IEnumerator RefreshFivepointFrame()
+        {
+            SandboxServerView authority = AuthorityView;
+            int? seek = fivepointSeekStep;
+            int playedStep = seek ?? fivepointPlayback.PlayedStep;
+            int first = seek.HasValue || View == null ? playedStep : authority.fivepoint.NextFrameStep(BufferedThrough());
+            int roundEnd = first == 0 ? 0 : ((first - 1) / 12 + 1) * 12;
+            if (first > authority.fivepoint.step)
+            {
+                if (seek.HasValue)
+                {
+                    Status = "该轮还没有可播放的结果";
+                    CompleteFailedFivepointSeek(seek);
+                }
+                yield break;
+            }
+            if (roundEnd > (playedStep / 12 + 2) * 12) yield break;
+            if (View != null && roundEnd > authority.fivepoint.step && !IsFivepointFinished(authority)) yield break;
+            string branch = authority.context.branch_id;
+            yield return Fetch("GET", "/fivepoint/round-frames?branch_id=" + branch + "&from_step=" + first, null, null);
+            var batch = responseCode == 200 ? ReadJson<SandboxFivepointFrameBatch>() : null;
+            int last = Math.Min(authority.fivepoint.step, roundEnd);
+            int expected = 0;
+            for (int cursor = first; cursor <= last; cursor = authority.fivepoint.NextFrameStep(cursor)) expected++;
+            if (batch?.branch_id != branch || batch?.frames == null ||
+                batch.frames.Length != expected)
+            {
+                Status = "播放数据读取失败，保留已确认画面";
+                CompleteFailedFivepointSeek(seek);
+                yield break;
+            }
+            int expectedStep = first;
+            for (int index = 0; index < batch.frames.Length; index++, expectedStep = authority.fivepoint.NextFrameStep(expectedStep))
+            {
+                SandboxServerView frame = batch.frames[index];
+                if (frame?.fivepoint?.step != expectedStep || frame.context?.branch_id != branch || frame.role != authority.role
+                    || SandboxServerProjection.Validate(frame, gameId, mapId, mapHash).Length != 0)
+                {
+                    Status = "播放数据校验失败，保留已确认画面";
+                    CompleteFailedFivepointSeek(seek);
+                    yield break;
+                }
+            }
+            if (seek.HasValue)
+            {
+                fivepointSeekStep = null;
+                fivepointFrames.Clear();
+                segmentTarget = null;
+                fivepointPlayback.Reset(branch, playedStep);
+                View = batch.frames[0];
+                FivepointSeekRevision++;
+                PersistFivepointPlayback();
+            }
+            foreach (SandboxServerView frame in batch.frames) fivepointFrames[frame.fivepoint.step] = frame;
+            if (View == null) View = fivepointFrames[playedStep];
+        }
+
+        private void CompleteFailedFivepointSeek(int? seek)
+        {
+            if (!seek.HasValue) return;
+            fivepointSeekStep = null;
+            Feedback?.Invoke(Status);
+        }
+
+        /// <summary>主持人从已提交的权威状态发起共同规划。</summary>
         public void PlanFivepoint()
         {
             if (Busy || HasPending || !Healthy || AuthorityView?.fivepoint == null || AuthorityView.role != "host") return;
@@ -495,7 +950,7 @@ namespace Qiongtu.Sandbox
             Changed?.Invoke();
         }
 
-        /// <summary>主持人按观看缓存生产当前轮剩余完整步，沿用服务端背压门槛。</summary>
+        /// <summary>主持人请求计算当前轮剩余完整步。</summary>
         public void ProduceFivepointRound()
         {
             if (Busy || HasPending || !Healthy || AuthorityView?.fivepoint == null || AuthorityView.role != "host") return;
@@ -510,8 +965,9 @@ namespace Qiongtu.Sandbox
             string body = "{\"context\":" + JsonUtility.ToJson(AuthorityView.context)
                 + ",\"played_second\":" + fivepointPlayback.PlayedStep * 5 + "}";
             yield return Fetch("POST", "/fivepoint/advance-round", body, null);
-            SandboxFivepointProductionResult result = responseCode == 200 ? ReadJson<SandboxFivepointProductionResult>() : null;
-            if (result?.status != "committed") { FivepointAutomatic = false; Feedback?.Invoke(result?.error?.message ?? PublicError()); }
+            SandboxFivepointProductionResult result = responseCode == 202 ? ReadJson<SandboxFivepointProductionResult>() : null;
+            if (result?.status != "queued" && result?.status != "running")
+            { FivepointAutomatic = false; Feedback?.Invoke(PublicError()); }
             Busy = false; nextPoll = 0;
         }
 

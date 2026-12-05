@@ -11,13 +11,19 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from backend.spatial import height
+from backend.fivepoint_map_release import SOURCE_FILES, add_road_access, digest, status
+from backend.fivepoint_map_runtime import PublishedMapGeometry
+from backend.fivepoint_route_graph import detour_segments, road_grade_offsets, short_crossings
+from backend.spatial import height, segment_distance
 
 
-def build_navigation(definition_raw: bytes, geometry_raw: bytes) -> dict:
+def build_navigation(definition_raw: bytes, geometry_raw: bytes, road_access_raw: bytes | None = None,
+                     route_graph: dict | None = None) -> dict:
     """从发布数据构建语义网格；桥下结构与桥面通行层分开判定。"""
     definition = json.loads(definition_raw)
     geometry = json.loads(geometry_raw)
+    road_access = json.loads(road_access_raw) if road_access_raw is not None else None
+    definition_with_access = add_road_access(definition, road_access)
     cell = 5
     columns, rows = int(definition['width'] / cell), int(definition['length'] / cell)
     grid = bytearray([1]) * (columns * rows)
@@ -54,6 +60,25 @@ def build_navigation(definition_raw: bytes, geometry_raw: bytes) -> dict:
                             continue
                         grid[index] = value
 
+    def paint_lane(start, end, width, value, deck_height=None):
+        """把已验证的新铺面栅格化，桥下设施仍按桥面高程分层。"""
+        sections = max(1, math.ceil(math.dist(start, end) / 64))
+        for section in range(sections):
+            first = tuple(left + (right - left) * section / sections for left, right in zip(start, end))
+            last = tuple(left + (right - left) * (section + 1) / sections for left, right in zip(start, end))
+            low_x, low_z = (max(0, math.floor((min(left, right) - width / 2) / cell)) for left, right in zip(first, last))
+            high_x = min(columns - 1, math.floor((max(first[0], last[0]) + width / 2) / cell))
+            high_z = min(rows - 1, math.floor((max(first[1], last[1]) + width / 2) / cell))
+            for row in range(low_z, high_z + 1):
+                for column in range(low_x, high_x + 1):
+                    point = ((column + .5) * cell, (row + .5) * cell)
+                    if segment_distance(point, first, last) > width / 2:
+                        continue
+                    index = row * columns + column
+                    grid[index] = value
+                    if deck_height is not None:
+                        bridge_surfaces[index] = deck_height
+
     parts = geometry['parts']
     for layer, materials, value in [('farmland', {'FieldGreen', 'FieldGold'}, 2), ('scrub', {'ForestFloor'}, 4),
                                      ('landscape', {'Mud'}, 7), ('water', {'Water'}, 5)]:
@@ -73,19 +98,23 @@ def build_navigation(definition_raw: bytes, geometry_raw: bytes) -> dict:
     for part in parts:
         if part['layer'] == 'routes' and part['material'] in ('Asphalt', 'Gravel', 'Paving'):
             paint(part, 10 if part['material'] == 'Gravel' else 8)
-    nodes = {node['id']: node for node in definition['nodes']}
+    nodes = {node['id']: (node['x'], node['z']) for node in definition_with_access['nodes']}
+    for road in definition_with_access['roads'][len(definition['roads']):]:
+        paint_lane(nodes[road['startId']], nodes[road['endId']], road['width'], 8)
+    for _, width, points in detour_segments(road_access):
+        for first, last in zip(points, points[1:]):
+            paint_lane(first, last, width, 8)
     for road in definition['roads']:
         if not road['isBridge']:
             continue
-        start, end = nodes[road['startId']], nodes[road['endId']]
-        from backend.spatial import segment_distance
-        for row in range(max(0, int((min(start['z'], end['z'])-road['width'])/cell)), min(rows, int((max(start['z'], end['z'])+road['width'])/cell)+1)):
-            for column in range(max(0, int((min(start['x'], end['x'])-road['width'])/cell)), min(columns, int((max(start['x'], end['x'])+road['width'])/cell)+1)):
-                point = ((column+.5)*cell, (row+.5)*cell)
-                if segment_distance(point, (start['x'], start['z']), (end['x'], end['z'])) <= road['width']/2:
-                    index = row*columns+column
-                    grid[index] = 9
-                    bridge_surfaces[index] = road['surfaceHeight']
+        paint_lane(nodes[road['startId']], nodes[road['endId']], road['width'], 9, road['surfaceHeight'])
+    crossings = list(short_crossings(road_access))
+    for _, first, last, width, deck_height, end_height in crossings:
+        sections = max(1, math.ceil(math.dist(first, last) / cell))
+        for index in range(sections):
+            start = tuple(left + (right - left) * index / sections for left, right in zip(first, last))
+            end = tuple(left + (right - left) * (index + 1) / sections for left, right in zip(first, last))
+            paint_lane(start, end, width, 9, deck_height + (end_height - deck_height) * (index + .5) / sections)
     building_layers = {'settlement', 'logistics', 'facilities', 'central_village', 'village'}
     for part in parts:
         if part['layer'] in building_layers and part['material'] not in ('Asphalt', 'Gravel', 'Paving', 'Marking', 'Grass'):
@@ -101,14 +130,65 @@ def build_navigation(definition_raw: bytes, geometry_raw: bytes) -> dict:
                   no_fly_polygons=[], grid_sha256=hashlib.sha256(grid).hexdigest(),
                   grid_zlib_base64=base64.b64encode(zlib.compress(grid, 9)).decode(),
                   counts={names[key]: value for key, value in sorted(Counter(grid).items())})
+    if road_access_raw is not None:
+        output['road_access_sha256'] = hashlib.sha256(road_access_raw).hexdigest()
+        output['short_crossings'] = [dict(start=first, end=last, width=width, height=deck_height, end_height=end_height)
+                                     for _, first, last, width, deck_height, end_height in crossings]
+        offsets = road_grade_offsets(road_access, definition)
+        output['grade_offsets'] = [[*point, offset] for point, offset in offsets.items()]
+        if route_graph is not None:
+            if (route_graph['source_sha256'] != output['source_sha256'] or route_graph['geometry_sha256'] != output['geometry_sha256']
+                    or route_graph.get('road_access_sha256') != output['road_access_sha256']):
+                raise ValueError('部署试走的道路图与当前地图资源版本不一致')
+            widths = {road['id']: road['width'] for road in definition_with_access['roads']}
+            access_width = route_graph.get('access_repair', {}).get('width_m', 20)
+            output['road_nodes'] = route_graph['route_nodes']
+            output['roads'] = [dict(id=edge['id'], startId=edge['start'], endId=edge['end'],
+                                    width=widths.get(edge['id'].removeprefix('detour:').split(':', 1)[0], access_width))
+                               for edge in route_graph['route_edges']]
     return output
 
 
 def export() -> None:
     """发布网格及源文件摘要，不修改显示地图或正式移动参数。"""
     folder = ROOT / 'unity-client/Assets/Sandbox/Resources/Maps/QinglanValley'
-    output = build_navigation((folder / 'map-definition.json').read_bytes(),
-                              (folder / 'map-geometry.json').read_bytes())
+    road_access = folder / 'road-access.json'
+    route_graph = ROOT / 'backend/fivepoint-map.json'
+    definition_raw = (folder / 'map-definition.json').read_bytes()
+    geometry_raw = (folder / 'map-geometry.json').read_bytes()
+    semantics = json.loads(route_graph.read_bytes()) if route_graph.exists() else None
+    output = build_navigation(definition_raw, geometry_raw, road_access.read_bytes() if road_access.exists() else None,
+                              semantics)
+    report = status(ROOT)
+    if report.get('release_ready') and output.get('roads'):
+        raw_navigation = (ROOT / SOURCE_FILES['navigation']).read_bytes()
+        if (report['sources']['navigation'] != digest(raw_navigation)
+                or report['sources']['semantics'] != digest(route_graph.read_bytes())):
+            raise ValueError('部署试走不能复用不同版本的道路验收结果')
+        geometry = json.loads(geometry_raw)
+        geometry['parts'].extend(json.loads(raw_navigation)['parts'])
+        runtime = PublishedMapGeometry(json.loads(definition_raw), geometry, semantics, report['map_hash'])
+        blocked = {check['id']: set(check['invalid_edges']) for check in report['checks'] if 'invalid_edges' in check}
+        passages = {}
+        for edge in output['roads']:
+            identity = edge['id']
+            kinds = [kind for kind in ('ground', 'support') if identity not in blocked['roads:' + kind]]
+            if not kinds:
+                continue
+            segments = runtime.edge(identity, kinds[-1])
+            if not segments:
+                raise ValueError('已发布道路缺少连续通行证据：' + identity)
+            start, end = (runtime.nodes[edge[key]]['xy'] for key in ('startId', 'endId'))
+            length = math.dist(start, end)
+            records = []
+            for segment in segments:
+                ratio = min(1, math.dist(start, segment['end']) / length)
+                grade = max(float(segment['longitudinal']), float(segment['cross']))
+                records.append([ratio, segment['terrain'], grade])
+            records[-1][0] = 1
+            passages[identity] = dict(kinds=kinds, records=records)
+        output['road_passages'] = passages
+        output['road_passage_map_hash'] = report['map_hash']
     target = ROOT / 'backend/movement-map.json'
     target.write_text(json.dumps(output, ensure_ascii=False, separators=(',', ':'))+'\n', encoding='utf-8')
     print(json.dumps(dict(file=str(target), cells=output['columns'] * output['rows'], counts=output['counts']), ensure_ascii=False))

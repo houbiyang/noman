@@ -43,7 +43,7 @@ def _point(value, dimensions):
 
 @lru_cache(maxsize=1)
 def _terrain():
-    return json.loads(Path(__file__).with_name('rulebook-parameters-v1.json').read_text())['terrain']
+    return json.loads(Path(__file__).with_name('rulebook-parameters-v1.json').read_text(encoding='utf-8'))['terrain']
 
 
 def slope_factor(kind, grade_squared):

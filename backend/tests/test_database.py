@@ -427,11 +427,11 @@ class DatabaseChecks(unittest.TestCase):
         with backup_path.open("xb"):
             pass
         database.protect_file(backup_path)
-        result = subprocess.run([str(database.POSTGRES_BIN / "pg_dump.exe"), "-w", "-h", "127.0.0.1", "-p", "55433",
+        result = subprocess.run([str(database.POSTGRES_BIN / "pg_dump.exe"), "-w", "-h", "127.0.0.1", "-p", str(database.POSTGRES_PORT),
             "-U", "battle_admin", "-d", self.test_database, "-Fc", "-f", str(backup_path)], capture_output=True,
             env=database.environment(database.admin_password()))
         self.assertEqual(result.returncode, 0, "隔离测试库备份失败")
-        restored = subprocess.run([str(database.POSTGRES_BIN / "pg_restore.exe"), "-w", "-h", "127.0.0.1", "-p", "55433",
+        restored = subprocess.run([str(database.POSTGRES_BIN / "pg_restore.exe"), "-w", "-h", "127.0.0.1", "-p", str(database.POSTGRES_PORT),
             "-U", "battle_admin", "-d", self.restore_database, "--exit-on-error", str(backup_path)], capture_output=True,
             env=database.environment(database.admin_password()))
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", errors="replace"))

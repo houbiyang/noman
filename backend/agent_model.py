@@ -2,7 +2,7 @@
 
 import json
 import os
-import socket
+from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -24,38 +24,50 @@ class NoRedirect(HTTPRedirectHandler):
 class MessageModel:
     """每个角色使用冻结配置，有界调用工具并返回结构化对象。"""
 
-    def __init__(self, configuration):
-        """保留非秘密配置，实际密钥仅在发送时从进程环境读取。"""
+    def __init__(self, configuration, *, direct_json=False):
+        """保留本方配置，实际密钥只在发送时读取。"""
         self.configuration = configuration
+        self.direct_json = direct_json
+
+    @staticmethod
+    def credential(configuration):
+        """优先使用本机私有配置中的密钥，兼容旧的环境变量引用。"""
+        model = configuration.model
+        return model.api_key.strip() or (os.environ.get(model.credential_ref, "") if model.credential_ref else "")
 
     @staticmethod
     def available(configuration):
-        """只报告配置和环境变量是否存在，不推断远端一定可用。"""
+        """只报告配置和密钥是否存在，不推断远端一定可用。"""
         model = configuration.model
         local = urlsplit(model.base_url).hostname in ("127.0.0.1", "localhost", "::1")
         return bool(model.enabled and model.base_url and model.model
-                    and (bool(os.environ.get(model.credential_ref)) if model.credential_ref else local))
+                    and (bool(MessageModel.credential(configuration)) if model.api_key or model.credential_ref else local))
 
     def complete(self, messages, tools, remaining_tokens=None):
         """完成一次消息请求；不重试可能已经计费的请求，不输出响应原文。"""
-        require(self.available(self.configuration), "MODEL_NOT_CONFIGURED", "本方模型未配置，或服务进程未加载对应密钥环境变量", 503)
+        require(self.available(self.configuration), "MODEL_NOT_CONFIGURED", "本方模型未配置 API 地址、模型标识或密钥", 503)
         model = self.configuration.model
         content = dict(model=model.model, messages=messages)
         content[model.output_token_parameter] = min(model.max_output_tokens, remaining_tokens or model.max_output_tokens)
         if model.temperature is not None:
             content['temperature'] = model.temperature
-        if model.reasoning_effort is not None:
+        deepseek = urlsplit(model.base_url).hostname == 'api.deepseek.com'
+        if self.direct_json and not tools and deepseek and model.model == 'deepseek-flash':
+            # 五点任务仅消费 JSON 正文，显式关闭该模型默认开启的思考模式。
+            content['thinking'] = dict(type='disabled')
+        elif model.reasoning_effort is not None:
             content['reasoning_effort'] = model.reasoning_effort
         if tools:
             content["tools"] = tools
-        elif urlsplit(model.base_url).hostname == 'api.deepseek.com':
-            # 工具轮保留调用协议，最终轮使用官方 JSON 模式避免返回说明性文本。
+        elif model.uses_local_ollama or deepseek:
+            # 结构化结果使用接口的 JSON 模式，避免模型在对象前后追加说明。
             content['response_format'] = dict(type='json_object')
         payload = canonical(content).encode("utf-8")
         require(len(payload) <= 240000, "MODEL_INPUT_TOO_LARGE", "本次模型输入超过限制，请减少任务或历史", 422)
         headers = {"Content-Type": "application/json"}
-        if model.credential_ref:
-            headers["Authorization"] = "Bearer " + os.environ[model.credential_ref]
+        credential = self.credential(self.configuration)
+        if credential:
+            headers["Authorization"] = "Bearer " + credential
         request = Request(model.base_url + "/chat/completions", data=payload, headers=headers, method="POST")
         try:
             with build_opener(NoRedirect()).open(request, timeout=model.timeout_seconds) as response:
@@ -64,22 +76,31 @@ class MessageModel:
                 result = json.loads(raw)
         except HTTPError as error:
             raise ServiceError(502, "MODEL_HTTP_ERROR", "模型接口返回 HTTP " + str(error.code) + "，本次请求未自动重试") from error
-        except (URLError, TimeoutError, socket.timeout, OSError) as error:
-            raise ServiceError(503, "MODEL_REQUEST_FAILED", "模型请求失败或超时；远端用量未知，本次请求未自动重试") from error
+        except (OSError, IncompleteRead) as error:
+            reason = error.reason if isinstance(error, URLError) else error
+            if isinstance(reason, TimeoutError):
+                raise ServiceError(503, "MODEL_TIMEOUT", "模型请求超时，远端用量未知") from error
+            raise ServiceError(503, "MODEL_NETWORK_ERROR", "模型网络连接失败或传输中断，远端用量未知") from error
         except (ValueError, UnicodeError) as error:
             raise ServiceError(502, "MODEL_RESPONSE_INVALID", "模型接口未返回合法 JSON") from error
         require(isinstance(result, dict) and isinstance(result.get("choices"), list) and result["choices"],
                 "MODEL_RESPONSE_INVALID", "模型响应缺少候选消息", 502)
         choice = result['choices'][0]
         require(isinstance(choice, dict), 'MODEL_RESPONSE_INVALID', '模型候选消息格式无效', 502)
-        require(choice.get('finish_reason') != 'length', 'MODEL_OUTPUT_TRUNCATED',
-                '模型输出达到上限而被截断，请调整输出预算或推理强度后重新规划', 422)
         message = choice.get("message")
         require(isinstance(message, dict), "MODEL_RESPONSE_INVALID", "模型响应缺少消息对象", 502)
         usage = result.get("usage") or {}
         require(isinstance(usage, dict), "MODEL_RESPONSE_INVALID", "模型用量格式无效", 502)
-        return message, {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-                         if type(usage.get(key)) is int and usage[key] >= 0}
+        usage = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                 if type(usage.get(key)) is int and usage[key] >= 0}
+        if choice.get('finish_reason') == 'length':
+            error = ServiceError(422, 'MODEL_OUTPUT_TRUNCATED',
+                                 '模型输出达到上限而被截断，请调整输出预算或推理强度后重新规划')
+            error.usage = usage
+            content = message.get('content')
+            error.has_output_text = isinstance(content, str) and bool(content.strip())
+            raise error
+        return message, usage
 
     def analyze(self, role, frozen_input, toolset, output_model, guard):
         """执行一个角色的有界分析，工具由程序白名单控制。"""

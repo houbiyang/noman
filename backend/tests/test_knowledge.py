@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from backend.contracts import KnowledgeQuery
 from backend.knowledge import KnowledgeGateway, digest, load_corpus, model_fingerprint, read_env, ROOT
+from backend.fivepoint_parameters import VERSION as FIVEPOINT_VERSION
 from backend.main import create_app
 from backend.runtime import ServiceError, Settings
 
@@ -274,6 +275,21 @@ class CorpusTests(unittest.TestCase):
             KnowledgeQuery(question='问'*2001,knowledge_version=VERSION)
         with self.assertRaises(ValidationError):
             KnowledgeQuery(question='  ',knowledge_version=VERSION)
+
+
+class CurrentRulesCorpusTests(unittest.TestCase):
+    """验证工作台使用当前五点总册语料，不回退到旧三点语料。"""
+
+    def test_current_corpus_loads_and_returns_local_rule_evidence(self):
+        manifest, _ = load_corpus(FIVEPOINT_VERSION)
+        self.assertEqual(manifest['ruleset'], FIVEPOINT_VERSION)
+        result = asyncio.run(KnowledgeGateway().query(
+            dict(side='red', active_game_rules=FIVEPOINT_VERSION),
+            '五点总册的计分和地图发布门禁是什么', FIVEPOINT_VERSION))
+        self.assertEqual(result['source'], 'current_rules_local_corpus')
+        self.assertTrue(result['matches_active_game_rules'])
+        self.assertTrue(any(item['id'] == 'qf-02' for item in result['evidence']))
+        self.assertTrue(any(item['id'] == 'qf-08' for item in result['evidence']))
 
 
 class HTTPContractTests(unittest.TestCase):

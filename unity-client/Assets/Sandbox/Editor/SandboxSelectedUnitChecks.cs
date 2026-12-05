@@ -79,6 +79,52 @@ namespace Qiongtu.Sandbox.Editor
                 Set(hud, "controlledUnitId", "R-G01"); Call(hud, "RefreshSelectedUnitControls");
                 Call(hud, "CloseSelectedUnitControls");
                 Check(root.Q("selected-unit-controls") == null, "explicit close removes controls");
+                var world = go.AddComponent<SandboxWorld>();
+                Set(world, "mapPoints", Array.Empty<SandboxMapPoint>());
+                Set(hud, "world", world);
+                var annotations = new VisualElement { name = "mapAnnotations" };
+                root.Add(annotations);
+                var support = Unit("R-S01", "red");
+                support.unit_type = "support";
+                view.units = new[] { view.units[0], support };
+                view.fivepoint = new SandboxFivepointView { field_deliveries = new[] {
+                    new SandboxFieldDelivery { source_id = "R-S01", target_id = "R-G01", category = "hp", amount = "1" }
+                } };
+                Set(hud, "projection", SandboxServerProjection.Convert(view));
+                Call(hud, "RebuildMapLabels");
+                var captions = annotations.Query<Label>().ToList().Select(label => label.text).ToArray();
+                Check(captions.Any(text => text != null && text.Contains("R-S01") && text.Contains("维修材料库存 −1"))
+                    && captions.Any(text => text != null && text.Contains("R-G01") && text.Contains("耐久 +1")),
+                    "同一实际维修量显示在正确的供需单位");
+                Check(annotations.Q(className: "map-annotations") != null, "有交付的播放步建立补给连线层");
+                view.fivepoint.field_deliveries = null;
+                Call(hud, "RebuildMapLabels");
+                Check(annotations.Q(className: "map-annotations") == null && !annotations.Query<Label>().ToList()
+                    .Any(label => label.text?.Contains("耐久 +1") == true), "旧快照或无交付帧清除补给连线与标签");
+                var drone = Unit("R-U01", "red");
+                drone.unit_type = "recon";
+                view.units = new[] { drone };
+                view.fivepoint.second = 15;
+                view.fivepoint.recon_samples = new[] { new SandboxReconSample { unit_id = drone.unit_id,
+                    observing = true, radius_m = 1000, contact_ids = new[] { "B-G01" } } };
+                view.fivepoint.display_contacts = new[] {
+                    new SandboxFivepointContact { unit_id = "B-G01", current = true, hp = "168/5", observed_second = 15 },
+                    new SandboxFivepointContact { unit_id = "B-S01", current = true, hp = "60", observed_second = 15 },
+                    new SandboxFivepointContact { unit_id = "B-U01", hp = "20", observed_second = 5 }
+                };
+                Set(hud, "projection", SandboxServerProjection.Convert(view));
+                Set(hud, "controlledUnitId", drone.unit_id);
+                Call(hud, "RefreshSelectedUnitControls");
+                panel = root.Q("selected-unit-controls");
+                texts = string.Join("\n", panel.Query<Label>().ToList().Select(item => item.text));
+                Check(texts.Contains("本机发现 1 个目标 · 观察半径上限 1000 米")
+                    && texts.Contains("本方可见 2 · 失视记录 1"), "本机与共享计数分别取自播放帧");
+                Check(texts.Contains("本机观察 · B-G01 · 耐久 33.60") && texts.Contains("本方共享 · B-S01")
+                    && texts.Contains("最后发现 · B-U01 · 耐久 20.00 · 5 秒"), "区分观察来源及最后发现时刻");
+                view.fivepoint.recon_samples = null;
+                Call(hud, "RefreshSelectedUnitControls");
+                texts = string.Join("\n", panel.Query<Label>().ToList().Select(item => item.text));
+                Check(texts.Contains("此帧仅保存阵营共享记录") && !texts.Contains("本机观察 ·"), "旧回放仅展示已保存的信息");
                 Check(!client.HasPending && !client.Busy && client.RecentLogs.Count == 0, "all checks issue zero network commands");
                 Debug.Log("[SelectedUnitChecks] PASS " + checks + " checks; isolated UI, zero user-game writes");
             }

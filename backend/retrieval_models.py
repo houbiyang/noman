@@ -21,8 +21,9 @@ from backend.runtime import ServiceError
 
 def endpoint_ready(model):
     local = urlsplit(model.base_url).hostname in ('localhost', '127.0.0.1', '::1')
+    credential = model.api_key.strip() or (os.environ.get(model.credential_ref, '') if model.credential_ref else '')
     return bool(model.base_url and model.model.strip() and
-                (os.environ.get(model.credential_ref) if model.credential_ref else local))
+                (credential if model.api_key or model.credential_ref else local))
 
 
 class RetrievalModels:
@@ -34,10 +35,11 @@ class RetrievalModels:
         self._testing, self._test_lock = set(), Lock()
 
     async def post(self, model, suffix, payload):
-        require(endpoint_ready(model), 'MODEL_NOT_CONFIGURED', '模型地址、标识或服务端密钥未就绪', 503)
+        require(endpoint_ready(model), 'MODEL_NOT_CONFIGURED', '模型地址、标识或密钥未就绪', 503)
         headers = {'Content-Type': 'application/json'}
-        if model.credential_ref:
-            headers['Authorization'] = 'Bearer ' + os.environ[model.credential_ref]
+        credential = model.api_key.strip() or (os.environ.get(model.credential_ref, '') if model.credential_ref else '')
+        if credential:
+            headers['Authorization'] = 'Bearer ' + credential
         try:
             # 总时限不仅限制单次读取，禁止慢速持续响应无限占用连接。
             async with asyncio.timeout(model.timeout_seconds):
@@ -168,8 +170,9 @@ class RetrievalModels:
                           for doc in documents for offset in range(0, len(doc['text']), 800)]
                 require(len(chunks) <= 128, 'KNOWLEDGE_CORPUS_TOO_LARGE', '语料超过轻量检索上限，请使用已有 LightRAG 部署', 422)
                 # 按方、完整配置、凭据摘要和语料摘要隔离；密钥不出进程、不写日志。
-                key = hashlib.sha256(json.dumps(dict(side=side, model=model.model_dump(), corpus=manifest_hash,
-                    credential=os.environ.get(model.credential_ref, '')), sort_keys=True).encode()).hexdigest()
+                credential = model.api_key.strip() or (os.environ.get(model.credential_ref, '') if model.credential_ref else '')
+                key = hashlib.sha256(json.dumps(dict(side=side, model=model.model_dump(exclude={'api_key'}), corpus=manifest_hash,
+                    credential=credential), sort_keys=True).encode()).hexdigest()
                 with self._cache_lock:
                     cached = self._cache.get(key)
                 vectors = cached[1] if cached and time.monotonic() - cached[0] < 1800 else None

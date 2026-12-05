@@ -46,7 +46,7 @@ class RulebookDatabaseTests(unittest.TestCase):
         self.assertEqual(row['availability'], 'draft')
         self.assertFalse(row['is_demo'])
         self.assertEqual(row['hash_format_version'], rulebook.HASH_VERSION)
-        self.assertEqual(len(row['definition']['source']['tables']), 32)
+        self.assertEqual(len(row['definition']['source']['tables']), 35)
 
     def test_repeated_register_and_seed_are_idempotent(self):
         before = self.versions()

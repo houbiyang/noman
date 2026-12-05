@@ -1,4 +1,6 @@
 .battle-panel { width:1040px; max-width:94%; height:90%; max-height:900px; min-height:0; background-color:rgb(12,31,25); border-width:1px; border-color:rgb(100,119,85); border-radius:10px; overflow:hidden; color:rgb(227,233,215); }
+.battle-panel-compact { height:auto; max-height:95%; }
+.battle-panel-compact .battle-checks { display:none; }
 .battle-modes { flex-direction:row; margin:14px 28px; flex-shrink:0; }
 .battle-mode { width:48%; margin-right:2%; padding:18px; min-height:86px; border-width:1px; border-color:rgb(73,100,68); border-radius:6px; background-color:rgb(22,47,34); color:rgb(202,220,191); font-size:17px; white-space:normal; -unity-text-align:middle-left; }
 .battle-mode-selected { border-color:rgb(221,204,143); border-width:2px; background-color:rgb(40,64,41); color:rgb(241,231,188); }
@@ -9,3 +11,93 @@
 .battle-check { padding:12px 14px; margin:0 8px 8px 0; background-color:rgb(22,48,35); border-left-width:3px; border-left-color:rgb(131,172,113); }
 .battle-check-warning { border-left-color:rgb(213,176,105); background-color:rgb(43,49,30); }
 .battle-check-title { font-size:16px; -unity-font-style:bold; color:rgb(222,230,200); margin-bottom:5px; white-space:normal; }
+
+#fivepointPanel {
+    position: absolute;
+    left: 20px;
+    top: 120px;
+    width: 370px;
+    padding: 12px;
+    background-color: rgba(10, 20, 33, 0.94);
+}
+#fivepointPanel.fivepoint-narrow { width: 100px; }
+#fivepointPanel.fivepoint-agent {
+    width: 320px;
+    max-width: 90%;
+    max-height: 60%;
+    padding: 13px 15px;
+    background-color: #f5f9f8;
+    border-width: 1px;
+    border-left-width: 4px;
+    border-color: #c3d5d1;
+    border-left-color: #43897e;
+    border-radius: 10px;
+}
+#agentMatchCard { min-height: 0; flex-shrink: 1; }
+.agent-card-header { flex-direction: row; justify-content: space-between; align-items: center; }
+.agent-card-title { font-size: 19px; -unity-font-style: bold; color: #183e42; }
+.agent-card-seat { font-size: 12px; color: #22655d; background-color: #deefea; padding: 3px 8px; border-radius: 5px; }
+.agent-card-caption { font-size: 12px; color: #486c6f; margin-top: 3px; }
+.agent-card-score { font-size: 16px; -unity-font-style: bold; color: #183e42; margin-top: 8px; }
+.agent-card-body { font-size: 13px; white-space: normal; color: #2d5054; margin-top: 3px; }
+.agent-card-dispatch { margin-top: 8px; background-color: #e8f1ee; border-radius: 6px; padding: 7px 9px; }
+.agent-card-heading { font-size: 14px; -unity-font-style: bold; color: #1e5f59; }
+#agentMatchCard .unity-foldout__text { color: #1e5f59; font-size: 12px; }
+#agentMatchCard .unity-text-field__input { white-space: normal; font-size: 12px; color: #203d40; background-color: #fff; }
+#agentMatchCard Button { align-self: flex-end; margin-top: 6px; padding: 3px 10px; min-height: 24px; font-size: 12px; }
+#fivepointPanel.fivepoint-manual {
+    max-width: 94%;
+    max-height: 72%;
+    padding: 14px;
+    background-color: #152525;
+    border-width: 1px;
+    border-color: #455c50;
+    border-radius: 9px;
+}
+.fivepoint-manual #fivepointContent { flex-shrink: 1; min-height: 0; }
+.fivepoint-round-title { font-size: 18px; -unity-font-style: bold; color: #edf2e4; margin: 0 0 10px; }
+.fivepoint-round-card {
+    padding: 9px 10px;
+    margin-bottom: 8px;
+    border-left-width: 3px;
+    border-left-color: #a6bc93;
+    border-radius: 4px;
+    background-color: #21352f;
+}
+.fivepoint-round-status { font-size: 14px; -unity-font-style: bold; color: #e6eedc; margin: 0; white-space: normal; }
+.fivepoint-round-score { font-size: 12px; color: #b5c6ba; margin: 4px 0 0; white-space: normal; }
+.fivepoint-round-card #stageTaskButton { align-self: flex-start; margin-top: 8px; }
+#stageTaskPanel .field { margin-top: 4px; }
+.fivepoint-manual Button { margin: 3px 0; }
+.fivepoint-manual #fivepointAdvance { min-height: 42px; font-size: 15px; }
+.fivepoint-manual #fivepointAdvance:disabled {
+    opacity: 1;
+    background-color: #263732;
+    border-color: #4b6256;
+    color: #aabcb0;
+}
+.fivepoint-seats { flex-direction: row; margin-top: 4px; }
+.fivepoint-seats Button { flex-grow: 1; flex-basis: 0; min-height: 32px; padding: 6px; }
+.fivepoint-seats .fivepoint-red-seat { margin-right: 8px; }
+#manualCommandForm .field { margin: 4px 0 6px; }
+#manualCommandForm .field > .unity-base-field__label { margin-bottom: 4px; }
+#manualCommandForm .fivepoint-round-score { margin-bottom: 6px; }
+.fivepoint-task-row { flex-direction: row; align-items: center; background-color: #21352f; margin-top: 3px; padding: 3px 6px; }
+.fivepoint-task-description { flex-grow: 1; flex-shrink: 1; white-space: normal; color: #dae9db; font-size: 12px; }
+.fivepoint-task-row Button { flex-shrink: 0; min-width: 42px; margin-left: 4px; }
+.fivepoint-command-result { font-size: 12px; color: #e1c99a; margin: 0; white-space: normal; }
+.fivepoint-draft {
+    font-size: 13px;
+    color: #dae9db;
+    white-space: normal;
+    background-color: #21352f;
+    border-radius: 4px;
+    margin: 6px 0;
+    padding: 6px 9px;
+}
+.fivepoint-manual #fivepointEncounters {
+    margin-top: 8px;
+    padding-top: 5px;
+    border-top-width: 1px;
+    border-top-color: #364c43;
+}

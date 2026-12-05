@@ -1,13 +1,14 @@
 {
   "schema_version": "qinglan-rulebook-parameters-v1",
-  "version": "qinglan-rulebook-main-v1.1-terrain-v1.0-2026-11-13",
+  "version": "qinglan-rulebook-main-v1.1-terrain-v1.0-engagement-v1.0-2026-11-22",
   "source": {
     "path": "docs/rules/青岚_游戏规则总册_分类目录完整版_v1.1.md",
-    "sha256": "4476cb523a6e7067b235c94240e77756a94d5c1303ef607bc5c2aa376f16ca12"
+    "sha256": "f4a1becbcbd97b4e97e06bbd8b285d0428b735428f9c405ac5ccdf8a96c87f92"
   },
   "modules": {
     "main": "1.1",
-    "terrain": "1.0"
+    "terrain": "1.0",
+    "engagement": "1.0"
   },
   "match": {
     "duration_seconds": 3600,
@@ -155,6 +156,34 @@
       "bridge"
     ],
     "failed_landing_after_enemy_entry": "remain_airborne_no_energy_refund"
+  },
+  "engagement": {
+    "module_version": "1.0",
+    "enabled": true,
+    "explicit_task_precedence": true,
+    "same_weapon_parameters": true,
+    "weapon_parameter_group": "attack",
+    "manifest_flag": "engagement-1.0",
+    "no_auto_chase": true,
+    "idle_definition": [
+      "alive_positive_energy_at_step_start",
+      "no_adopted_task",
+      "no_movement_channel",
+      "stationary_full_step",
+      "not_service_receiver",
+      "ammo_at_least_one",
+      "cooldown_expired"
+    ],
+    "target_selection": "attack_range_target_selection_order",
+    "cooldown_shared_with_explicit_attack": true,
+    "simultaneous_resolution": true,
+    "version_gate": "manifest_battle_engagement_must_equal_manifest_flag",
+    "engage_halt": true,
+    "engage_halt_scope": "moving_ground_without_task",
+    "engage_halt_requires_weapon_ready": true,
+    "engage_halt_basis": "frozen_step_start_observation_contacts",
+    "engage_halt_fire_same_step": true,
+    "engage_halt_never_pursues": true
   },
   "low_energy": {
     "base_trigger_energy": 30,
@@ -532,6 +561,13 @@
       "main-4-3",
       "main-10",
       "terrain-11"
+    ],
+    "engagement": [
+      "engagement-1",
+      "engagement-2",
+      "engagement-3",
+      "engagement-4",
+      "engagement-5"
     ],
     "low_energy": [
       "main-10-3"

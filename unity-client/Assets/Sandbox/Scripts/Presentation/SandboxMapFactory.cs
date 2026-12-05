@@ -9,6 +9,92 @@ namespace Qiongtu.Sandbox
     public static class SandboxMapFactory
     {
         public const string ResourceRoot = "Maps/QinglanValley/";
+        internal const float ShortBridgeApproach = 100f;
+        private const string RoadConnectionsName = "RoadConnections";
+        private static RoadAccess roadAccess;
+        private static ShortBridge[] shortBridges;
+        private static SandboxMapData gradingSurface;
+
+        [Serializable]
+        private sealed class RoadAccess
+        {
+            public string mapId;
+            public RoadConnection[] connections;
+            public RoadDetour[] detours;
+            public RoadCrossing[] crossings;
+            public RoadGrade[] grading;
+        }
+
+        [Serializable]
+        private sealed class RoadConnection
+        {
+            public string id, startId;
+            public float x, z, width;
+        }
+
+        [Serializable]
+        private sealed class RoadDetour
+        {
+            public string edgeId;
+            public float width;
+            public RoadPoint[] points;
+        }
+
+        [Serializable]
+        private sealed class RoadPoint
+        {
+            public float x, z;
+        }
+
+        [Serializable]
+        private sealed class RoadCrossing
+        {
+            public string id, roadId;
+            public RoadPoint start, end;
+            public float width, height, endHeight;
+        }
+
+        [Serializable]
+        private sealed class RoadGrade
+        {
+            public float x, z, offset;
+        }
+
+        internal readonly struct ShortBridge
+        {
+            public readonly string RoadId;
+            public readonly Vector2 Start, End, Axis, Normal;
+            public readonly float Width, Length, Height, EndHeight;
+
+            public ShortBridge(string roadId, Vector2 start, Vector2 end, float width, float height, float endHeight)
+            {
+                RoadId = roadId;
+                Start = start;
+                End = end;
+                Width = width;
+                Length = Vector2.Distance(start, end);
+                Axis = (end - start) / Length;
+                Normal = new Vector2(-Axis.y, Axis.x);
+                Height = height;
+                EndHeight = endHeight;
+            }
+        }
+
+        private readonly struct RoadTrim
+        {
+            public readonly Vector2 Start, Axis, Normal;
+            public readonly float First, Last, HalfWidth;
+
+            public RoadTrim(Vector2 start, Vector2 axis, float first, float last, float halfWidth)
+            {
+                Start = start;
+                Axis = axis;
+                Normal = new Vector2(-axis.y, axis.x);
+                First = first;
+                Last = last;
+                HalfWidth = halfWidth;
+            }
+        }
 
         /// <summary>读取并校验固定地图定义。</summary>
         /// <returns>可供显示高度和标记共同使用的布局。</returns>
@@ -99,6 +185,355 @@ namespace Qiongtu.Sandbox
             // 十二公里地图已从 Blender 同源模型按空间合批，不再重复实例化相同建筑。
             if (!definition.buildingsBaked) BuildBuildings(definition, root.transform, groups, shader, materials);
             return root;
+        }
+
+        /// <summary>共享同版地图的短桥位置，供显示、点击和本地移动使用。</summary>
+        internal static ShortBridge[] GetShortBridges(SandboxMapData definition)
+        {
+            if (roadAccess != null && roadAccess.mapId == definition.mapId) return shortBridges;
+            TextAsset asset = Resources.Load<TextAsset>(ResourceRoot + "road-access");
+            RoadAccess access = asset == null ? null : JsonUtility.FromJson<RoadAccess>(asset.text);
+            if (access == null || access.mapId != definition.mapId || access.connections == null)
+                throw new InvalidOperationException("设施道路接入缺失或与底图不匹配");
+            var spans = new List<ShortBridge>();
+            foreach (RoadCrossing crossing in access.crossings ?? Array.Empty<RoadCrossing>())
+            {
+                if (crossing == null || crossing.start == null || crossing.end == null || string.IsNullOrEmpty(crossing.roadId)
+                    || !(crossing.width >= 10 && crossing.width <= 32 && crossing.height > 0 && crossing.height < Mathf.Infinity))
+                    throw new InvalidOperationException("短桥位置或高程无效");
+                var start = new Vector2(crossing.start.x, crossing.start.z);
+                var end = new Vector2(crossing.end.x, crossing.end.z);
+                float endHeight = crossing.endHeight == 0 ? crossing.height : crossing.endHeight;
+                if (start == end || !InBounds(start) || !InBounds(end) || !(endHeight > 0)
+                    || !(Mathf.Abs(endHeight - crossing.height) <= Vector2.Distance(start, end) * .18f))
+                    throw new InvalidOperationException("短桥跨度无效：" + crossing.id);
+                spans.Add(new ShortBridge(crossing.roadId, start, end, crossing.width, crossing.height, endHeight));
+            }
+            shortBridges = spans.ToArray();
+            RoadGrade[] grades = access.grading ?? Array.Empty<RoadGrade>();
+            gradingSurface = grades.Length == 0 ? null : BuildGradingSurface(definition, grades);
+            roadAccess = access;
+            return shortBridges;
+
+            bool InBounds(Vector2 point) => point.x > 0 && point.x < definition.width && point.y > 0 && point.y < definition.length;
+        }
+
+        /// <summary>用原地图网格插值道路接坡，底图高度和建筑坐标仍保留。</summary>
+        private static SandboxMapData BuildGradingSurface(SandboxMapData definition, RoadGrade[] grades)
+        {
+            var surface = new SandboxMapData
+            {
+                width = definition.width, length = definition.length,
+                heightColumns = definition.heightColumns, heightRows = definition.heightRows,
+                heights = new float[definition.heights.Length]
+            };
+            float stepX = definition.width / (definition.heightColumns - 1);
+            float stepZ = definition.length / (definition.heightRows - 1);
+            var occupied = new HashSet<int>();
+            foreach (RoadGrade grade in grades)
+            {
+                if (grade == null || !(grade.x > 0 && grade.x < definition.width && grade.z > 0 && grade.z < definition.length)
+                    || !(Mathf.Abs(grade.offset) <= 18))
+                    throw new InvalidOperationException("道路接坡高度顶点无效");
+                int column = Mathf.RoundToInt(grade.x / stepX);
+                int row = Mathf.RoundToInt(grade.z / stepZ);
+                int index = row * definition.heightColumns + column;
+                if (Mathf.Abs(grade.x - column * stepX) > .001f || Mathf.Abs(grade.z - row * stepZ) > .001f || !occupied.Add(index))
+                    throw new InvalidOperationException("道路接坡高度顶点重复或超出高度网格");
+                surface.heights[index] = grade.offset;
+            }
+            return surface;
+        }
+
+        /// <summary>把局部高度变化同步到地形和铺装网格，不改变设施坐标。</summary>
+        internal static void ApplyRoadGrading(SandboxMapData definition, Transform map, List<Mesh> meshes)
+        {
+            if (map.Find("routes/" + RoadConnectionsName) != null) return;
+            ShortBridge[] spans = GetShortBridges(definition);
+            if (gradingSurface == null && !Array.Exists(spans, span => span.Height != span.EndHeight)) return;
+            foreach (string layer in new[] { "terrain", "routes", "grid", "farmland", "scrub" })
+            {
+                Transform group = map.Find(layer);
+                if (group == null) continue;
+                foreach (MeshFilter filter in group.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    Mesh source = filter.sharedMesh;
+                    Vector3[] vertices = source.vertices;
+                    bool modified = false;
+                    for (int index = 0; index < vertices.Length; index++)
+                    {
+                        Vector3 vertex = vertices[index];
+                        float offset = gradingSurface?.SampleHeight(vertex.x, vertex.z) ?? 0;
+                        if (layer == "terrain")
+                        {
+                            // 只在倾斜接坡低于原地形时挖开路基，短桥下的河谷和低处仍保留。
+                            var point = new Vector2(vertex.x, vertex.z);
+                            foreach (ShortBridge span in spans)
+                            {
+                                if (span.Height == span.EndHeight || !TrySampleBridge(span, point, vertex.y, out float deck)) continue;
+                                offset = Mathf.Min(offset, deck - vertex.y);
+                            }
+                        }
+                        if (offset == 0) continue;
+                        vertices[index].y += offset;
+                        modified = true;
+                    }
+                    if (!modified) continue;
+                    Mesh mesh = UnityEngine.Object.Instantiate(source);
+                    mesh.name = source.name;
+                    mesh.vertices = vertices;
+                    mesh.RecalculateNormals();
+                    mesh.RecalculateTangents();
+                    mesh.RecalculateBounds();
+                    filter.sharedMesh = mesh;
+                    if (filter.TryGetComponent<MeshCollider>(out var collider)) collider.sharedMesh = mesh;
+                    meshes.Add(mesh);
+                }
+            }
+        }
+
+        /// <summary>采样短桥有限桥面及接坡，和既有三座桥共用单位显示入口。</summary>
+        internal static float SampleRoadSurfaceHeight(SandboxMapData definition, float positionX, float positionZ)
+        {
+            float height = definition.SampleSurfaceHeight(positionX, positionZ);
+            var point = new Vector2(positionX, positionZ);
+            foreach (ShortBridge span in GetShortBridges(definition))
+                if (TrySampleBridge(span, point, height, out float deck)) return deck;
+            return height + (gradingSurface?.SampleHeight(positionX, positionZ) ?? 0);
+        }
+
+        /// <summary>在有限桥宽和两侧接坡范围内计算地表连续高程。</summary>
+        private static bool TrySampleBridge(ShortBridge span, Vector2 point, float ground, out float height)
+        {
+            Vector2 offset = point - span.Start;
+            float along = Vector2.Dot(offset, span.Axis);
+            float across = Mathf.Abs(Vector2.Dot(offset, span.Normal));
+            float runout = Mathf.Max(Mathf.Max(-along, along - span.Length), Mathf.Max(across - span.Width / 2, 0));
+            float deck = Mathf.Lerp(span.Height, span.EndHeight, along / span.Length);
+            height = Mathf.Lerp(ground, deck, 1 - runout / ShortBridgeApproach);
+            return runout < ShortBridgeApproach;
+        }
+
+        /// <summary>用现有沥青材质绘制道路接缝、场坪接入和局部改线。</summary>
+        /// <param name="definition">当前地图的路网及地表高程。</param>
+        /// <param name="routes">现有道路图层，接入路面随该图层显示和隐藏。</param>
+        /// <param name="meshes">记录新建网格以便释放。</param>
+        public static void AddRoadConnections(SandboxMapData definition, Transform routes, List<Mesh> meshes)
+        {
+            if (routes.Find(RoadConnectionsName) != null) return;
+            ShortBridge[] bridges = GetShortBridges(definition);
+            RoadAccess access = roadAccess;
+
+            var positions = new Dictionary<string, Vector2>();
+            foreach (SandboxMapPoint node in definition.nodes)
+                positions.Add(node.id, new Vector2(node.x, node.z));
+            var widths = new Dictionary<string, float>();
+            var originalRoadWidths = new Dictionary<string, float>();
+            var bridgeNodes = new HashSet<string>();
+            foreach (SandboxMapRoad road in definition.roads)
+            {
+                originalRoadWidths.Add(road.id, road.width);
+                RegisterWidth(road.startId, road.width);
+                RegisterWidth(road.endId, road.width);
+                if (!road.isBridge) continue;
+                bridgeNodes.Add(road.startId);
+                bridgeNodes.Add(road.endId);
+            }
+
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            var apronNodes = new HashSet<string>();
+            foreach (RoadConnection connection in access.connections)
+            {
+                if (connection == null || string.IsNullOrEmpty(connection.id) || positions.ContainsKey(connection.id)
+                    || string.IsNullOrEmpty(connection.startId) || !positions.TryGetValue(connection.startId, out Vector2 start)
+                    || !(connection.x > 0 && connection.x < definition.width && connection.z > 0 && connection.z < definition.length)
+                    || !(connection.width >= 10 && connection.width < Mathf.Infinity))
+                    throw new InvalidOperationException("场坪道路接入坐标、宽度或节点无效");
+                var end = new Vector2(connection.x, connection.z);
+                positions.Add(connection.id, end);
+                apronNodes.Add(connection.id);
+                RegisterWidth(connection.startId, connection.width);
+                RegisterWidth(connection.id, connection.width);
+
+                AddStrip(start, end, connection.width, true);
+            }
+            foreach (KeyValuePair<string, float> junction in widths)
+            {
+                if (bridgeNodes.Contains(junction.Key)) continue;
+                float apronBlend = apronNodes.Contains(junction.Key) ? 1f : 0f;
+                AddTurn(positions[junction.Key], junction.Value / 2, apronBlend);
+            }
+            var trims = new List<RoadTrim>();
+            foreach (ShortBridge crossing in bridges)
+            {
+                if (!originalRoadWidths.TryGetValue(crossing.RoadId, out float width))
+                    throw new InvalidOperationException("短桥所属道路不存在：" + crossing.RoadId);
+                Vector2 first = crossing.Start - crossing.Axis * ShortBridgeApproach;
+                Vector2 last = crossing.End + crossing.Axis * ShortBridgeApproach;
+                AddStrip(first, crossing.Start, crossing.Width, false);
+                AddStrip(crossing.Start, crossing.End, crossing.Width, false);
+                AddStrip(crossing.End, last, crossing.Width, false);
+                trims.Add(new RoadTrim(first, crossing.Axis, 0, crossing.Length + ShortBridgeApproach * 2, width / 2));
+            }
+            foreach (RoadDetour detour in access.detours ?? Array.Empty<RoadDetour>())
+            {
+                if (detour == null || string.IsNullOrEmpty(detour.edgeId) || detour.points == null || detour.points.Length < 3
+                    || !(detour.width >= 10 && detour.width <= 32)
+                    || !originalRoadWidths.TryGetValue(detour.edgeId.Split(':')[0], out float originalWidth))
+                    throw new InvalidOperationException("局部改线道路配置无效");
+                var path = new Vector2[detour.points.Length];
+                for (int index = 0; index < path.Length; index++)
+                {
+                    RoadPoint point = detour.points[index];
+                    if (point == null || !(point.x > 0 && point.x < definition.width && point.z > 0 && point.z < definition.length))
+                        throw new InvalidOperationException("局部改线坐标超出地图：" + detour.edgeId);
+                    path[index] = new Vector2(point.x, point.z);
+                    AddTurn(path[index], detour.width / 2, 0);
+                    if (index > 0) AddStrip(path[index - 1], path[index], detour.width, false);
+                }
+                Vector2 start = path[0];
+                Vector2 axis = (path[path.Length - 1] - start).normalized;
+                var normal = new Vector2(-axis.y, axis.x);
+                float originalLength = Vector2.Distance(start, path[path.Length - 1]);
+                for (int index = 1; index < path.Length; index++)
+                {
+                    Vector2 first = path[index - 1] - start;
+                    Vector2 last = path[index] - start;
+                    if (Mathf.Max(Mathf.Abs(Vector2.Dot(first, normal)), Mathf.Abs(Vector2.Dot(last, normal))) < 2) continue;
+                    float firstDistance = Vector2.Dot(first, axis);
+                    float lastDistance = Vector2.Dot(last, axis);
+                    trims.Add(new RoadTrim(start, axis, Mathf.Max(0, Mathf.Min(firstDistance, lastDistance)),
+                        Mathf.Min(originalLength, Mathf.Max(firstDistance, lastDistance)), originalWidth / 2));
+                }
+            }
+            TrimSupersededRoads(routes, trims, meshes);
+
+            Material asphalt = null;
+            foreach (MeshRenderer renderer in routes.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (!renderer.name.StartsWith("routes_Asphalt_", StringComparison.Ordinal)) continue;
+                asphalt = renderer.sharedMaterial;
+                break;
+            }
+            if (asphalt == null) throw new InvalidOperationException("道路图层缺少沥青材质");
+            var mesh = new Mesh { name = RoadConnectionsName };
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.uv = BuildSurfaceUv(mesh.vertices, mesh.normals);
+            mesh.RecalculateTangents();
+            meshes.Add(mesh);
+            var instance = new GameObject(RoadConnectionsName);
+            instance.transform.SetParent(routes, false);
+            instance.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer surface = instance.AddComponent<MeshRenderer>();
+            surface.sharedMaterial = asphalt;
+            surface.shadowCastingMode = ShadowCastingMode.Off;
+
+            void RegisterWidth(string identity, float width)
+            {
+                widths[identity] = widths.TryGetValue(identity, out float previous) ? Mathf.Min(previous, width) : width;
+            }
+
+            void AddStrip(Vector2 start, Vector2 end, float width, bool connectsToApron)
+            {
+                Vector2 direction = end - start;
+                if (direction.sqrMagnitude <= 0) throw new InvalidOperationException("道路接入长度无效");
+                Vector2 normal = new Vector2(-direction.y, direction.x).normalized * (width / 2);
+                int count = Mathf.CeilToInt(direction.magnitude / 5);
+                for (int index = 0; index < count; index++)
+                {
+                    float firstRatio = (float)index / count;
+                    float lastRatio = (float)(index + 1) / count;
+                    Vector2 first = Vector2.Lerp(start, end, firstRatio);
+                    Vector2 last = Vector2.Lerp(start, end, lastRatio);
+                    AddQuad(first - normal, first + normal, last + normal, last - normal,
+                        connectsToApron ? firstRatio : 0, connectsToApron ? lastRatio : 0);
+                }
+            }
+
+            void AddTurn(Vector2 center, float halfWidth, float apronBlend)
+            {
+                var corner = new Vector2(halfWidth, halfWidth);
+                var opposite = new Vector2(-halfWidth, halfWidth);
+                AddQuad(center - corner, center + opposite, center + corner, center - opposite, apronBlend, apronBlend);
+            }
+
+            void AddQuad(Vector2 first, Vector2 second, Vector2 third, Vector2 fourth, float firstBlend, float lastBlend)
+            {
+                int offset = vertices.Count;
+                AddVertex(first, firstBlend);
+                AddVertex(second, firstBlend);
+                AddVertex(third, lastBlend);
+                AddVertex(fourth, lastBlend);
+                triangles.Add(offset);
+                triangles.Add(offset + 1);
+                triangles.Add(offset + 2);
+                triangles.Add(offset);
+                triangles.Add(offset + 2);
+                triangles.Add(offset + 3);
+            }
+
+            void AddVertex(Vector2 point, float apronBlend)
+            {
+                // 接入路面从干道路高过渡到场坪高度，重叠区保留少量绘制偏移。
+                float groundHeight = SampleRoadSurfaceHeight(definition, point.x, point.y);
+                float height = Mathf.Lerp(Mathf.Max(20, groundHeight) + .36f, groundHeight + .16f, apronBlend);
+                vertices.Add(new Vector3(point.x, height, point.y));
+            }
+        }
+
+        /// <summary>清掉改线后不再使用的旧铺面和标线，交叉道路仍保留原网格。</summary>
+        private static void TrimSupersededRoads(Transform routes, List<RoadTrim> trims, List<Mesh> meshes)
+        {
+            if (trims.Count == 0) return;
+            foreach (MeshFilter filter in routes.GetComponentsInChildren<MeshFilter>(true))
+            {
+                bool marking = filter.name.StartsWith("routes_Marking_", StringComparison.Ordinal);
+                if (!marking && !filter.name.StartsWith("routes_Asphalt_", StringComparison.Ordinal)) continue;
+                Mesh original = filter.sharedMesh;
+                Vector3[] vertices = original.vertices;
+                int[] triangles = original.triangles;
+                var remaining = new List<int>(triangles.Length);
+                for (int index = 0; index < triangles.Length; index += 3)
+                {
+                    Vector3 firstVertex = vertices[triangles[index]];
+                    Vector3 secondVertex = vertices[triangles[index + 1]];
+                    Vector3 lastVertex = vertices[triangles[index + 2]];
+                    var first = new Vector2(firstVertex.x, firstVertex.z);
+                    var second = new Vector2(secondVertex.x, secondVertex.z);
+                    var last = new Vector2(lastVertex.x, lastVertex.z);
+                    if (IsReplaced(first, second, last, marking)) continue;
+                    remaining.Add(triangles[index]);
+                    remaining.Add(triangles[index + 1]);
+                    remaining.Add(triangles[index + 2]);
+                }
+                if (remaining.Count == triangles.Length) continue;
+                Mesh visible = UnityEngine.Object.Instantiate(original);
+                visible.name = original.name;
+                visible.SetTriangles(remaining, 0);
+                filter.sharedMesh = visible;
+                meshes.Add(visible);
+            }
+
+            bool IsReplaced(Vector2 first, Vector2 second, Vector2 last, bool marking)
+            {
+                Vector2 center = (first + second + last) / 3;
+                foreach (RoadTrim trim in trims)
+                {
+                    Vector2 offset = center - trim.Start;
+                    float along = Vector2.Dot(offset, trim.Axis);
+                    if (along <= trim.First || along >= trim.Last || Mathf.Abs(Vector2.Dot(offset, trim.Normal)) > trim.HalfWidth) continue;
+                    float halfWidth = marking ? .09f : trim.HalfWidth;
+                    if (OnRoadEdge(first, trim, halfWidth) && OnRoadEdge(second, trim, halfWidth) && OnRoadEdge(last, trim, halfWidth))
+                        return true;
+                }
+                return false;
+            }
+
+            bool OnRoadEdge(Vector2 point, RoadTrim trim, float halfWidth) =>
+                Mathf.Abs(Mathf.Abs(Vector2.Dot(point - trim.Start, trim.Normal)) - halfWidth) < .06f;
         }
 
         /// <summary>为同位置地表顶点汇总法线，消除网格分块和三角形造成的硬折痕。</summary>

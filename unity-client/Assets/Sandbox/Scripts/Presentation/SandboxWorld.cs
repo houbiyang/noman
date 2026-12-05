@@ -40,6 +40,8 @@ namespace Qiongtu.Sandbox
         private Vector3 lastRangeCenter;
         private bool rangesVisible;
         private bool rangesDirty;
+        private int reconPulseStep = -1;
+        private float reconPulseStart;
         private Material redMaterial;
         private Material blueMaterial;
         private Material darkMaterial;
@@ -86,6 +88,8 @@ namespace Qiongtu.Sandbox
             }
             mapRoot.transform.SetParent(transform, false);
             routes = mapRoot.transform.Find("routes").gameObject;
+            SandboxMapFactory.ApplyRoadGrading(definition, mapRoot.transform, ownedMeshes);
+            SandboxMapFactory.AddRoadConnections(definition, routes.transform, ownedMeshes);
             grid = mapRoot.transform.Find("grid").gameObject;
             facilities = mapRoot.transform.Find("facilities").gameObject;
             BuildCaptureMarkers(definition);
@@ -106,8 +110,19 @@ namespace Qiongtu.Sandbox
         /// <summary>按新的角色投影更新场景，移除不再允许显示的对象。</summary>
         /// <param name="projection">当前有效的角色投影。</param>
         /// <param name="authoritative">是否直接采用后端坐标，避免客户端动画改写权威位置。</param>
-        public void ApplyProjection(SandboxProjection projection, bool authoritative = false, SandboxServerMovementPath[] movementPaths = null, SandboxServerUnit[] serverUnits = null, SandboxServerView serverView = null)
+        /// <param name="movementPaths">后端已确认的本步实际轨迹。</param>
+        /// <param name="serverUnits">同一播放帧中的可见单位。</param>
+        /// <param name="serverView">当前播放帧及分支身份。</param>
+        /// <param name="upcomingFrame">已缓存的下一帧，只用于当前动画段的运动。</param>
+        /// <param name="preparationTestUnitId">使用慢速回放的部署移动测试单位。</param>
+        /// <param name="playbackRate">当前确认动画段的观看倍率。</param>
+        public void ApplyProjection(SandboxProjection projection, bool authoritative = false, SandboxServerMovementPath[] movementPaths = null, SandboxServerUnit[] serverUnits = null, SandboxServerView serverView = null, SandboxServerView upcomingFrame = null, string preparationTestUnitId = null, float playbackRate = 1)
         {
+            bool fivepoint = authoritative && serverView?.fivepoint != null;
+            bool playingSegment = fivepoint && upcomingFrame?.fivepoint != null
+                && upcomingFrame.context.branch_id == serverView.context.branch_id
+                && upcomingFrame.fivepoint.step == upcomingFrame.fivepoint.NextFrameStep(serverView.fivepoint.step);
+            var nextUnits = playingSegment ? SandboxServerProjection.Convert(upcomingFrame).units : null;
             if (attackPlayback == null)
             {
                 var effects = new GameObject("Committed attack playback"); effects.transform.SetParent(transform, false);
@@ -145,13 +160,48 @@ namespace Qiongtu.Sandbox
                 if (authoritative && unit.type == SandboxUnitType.Recon && !view.IsAirborne)
                     position.y = Surface(position.x, position.z).y + SandboxUnitView.GroundClearance;
                 SandboxServerMovementPath movement = movementPaths == null ? null : System.Array.Find(movementPaths, item => item.unit_id == unit.id);
-                if (authoritative)
+                if (fivepoint)
+                {
+                    float frameSeconds = (upcomingFrame?.fivepoint == null ? 5f : Mathf.Max(5, upcomingFrame.fivepoint.second - serverView.fivepoint.second)) / playbackRate;
+                    var nextUnit = nextUnits?.FirstOrDefault(candidate => candidate.id == unit.id);
+                    var trace = nextUnit == null || upcomingFrame?.movement_paths == null ? null
+                        : System.Array.Find(upcomingFrame.movement_paths, candidate => candidate.unit_id == unit.id);
+                    string token = serverView.context.branch_id + ":" + serverView.fivepoint.step + (nextUnit == null ? "" : ":播放");
+                    if (!movementPlaybackTokens.TryGetValue(unit.id, out string previous) || previous != token)
+                    {
+                        view.Relocate(position);
+                        if (trace?.points != null && trace.points.Length > 1 && trace.mode != "reverse_move" &&
+                            trace.offsets?.Length == trace.points.Length)
+                        {
+                            var legs = new SandboxPointLeg[trace.points.Length - 1];
+                            for (int index = 1; index < trace.points.Length; index++)
+                                legs[index - 1] = new SandboxPointLeg { x = trace.points[index].x, z = trace.points[index].z,
+                                    seconds = trace.offsets[index] / playbackRate };
+                            view.SetPointGameActor(new SandboxPointActor { x = trace.points[0].x, z = trace.points[0].z, trace = legs });
+                        }
+                        else if (trace?.points != null && trace.points.Length > 1)
+                            view.PlayConfirmedTrace(System.Array.ConvertAll(trace.points, point => Surface(point.x, point.z)
+                                + Vector3.up * (unit.type == SandboxUnitType.Recon ? SandboxUnitView.ReconAltitude : SandboxUnitView.GroundClearance)).ToList(), trace.mode == "reverse_move", frameSeconds);
+                        else if (nextUnit != null)
+                        {
+                            Vector3 endpoint = ArmyPosition(nextUnit.x, nextUnit.z, unit.type);
+                            if (!view.HasTarget(endpoint))
+                                view.PlayConfirmedTrace(new List<Vector3> { position, endpoint }, false, frameSeconds);
+                        }
+                        movementPlaybackTokens[unit.id] = token;
+                    }
+                    view.SetGarrisoned(serverUnit?.in_barracks == true);
+                }
+                else if (authoritative)
                 {
                     string token = movement == null ? "" : movement.route_id + ":" + movement.trace_sequence;
                     bool known = movementPlaybackTokens.TryGetValue(unit.id, out string previous);
                     if (known && token != previous && movement?.points != null && movement.points.Length > 1)
+                    {
+                        float seconds = movement.deployment_test && unit.id == preparationTestUnitId ? 1.5f : .8f;
                         view.PlayConfirmedTrace(System.Array.ConvertAll(movement.points, point => Surface(point.x, point.z)
-                            + Vector3.up * (unit.type == SandboxUnitType.Recon ? SandboxUnitView.ReconAltitude : SandboxUnitView.GroundClearance)).ToList(), movement.mode == "reverse_move");
+                            + Vector3.up * (unit.type == SandboxUnitType.Recon ? SandboxUnitView.ReconAltitude : SandboxUnitView.GroundClearance)).ToList(), movement.mode == "reverse_move", seconds);
+                    }
                     else if (!known || token != previous || !view.IsMoving && !view.HasTarget(position)) view.Relocate(position);
                     movementPlaybackTokens[unit.id] = token;
                     if (movement?.route_points != null) view.SetConfirmedRoute(System.Array.ConvertAll(movement.route_points, point => Surface(point.x, point.z) + Vector3.up * 1.5f).ToList());
@@ -237,6 +287,13 @@ namespace Qiongtu.Sandbox
             message = ""; return true;
         }
 
+        /// <summary>更换轮次时从新确认帧重置动画，避免沿用上一次的轨迹和特效。</summary>
+        public void ResetFivepointVisualPlayback()
+        {
+            movementPlaybackTokens.Clear();
+            if (attackPlayback != null) attackPlayback.ResetPlayback();
+        }
+
         /// <summary>清除旧角色的对象引用及选中标记。</summary>
         public void ClearProjection()
         {
@@ -271,6 +328,12 @@ namespace Qiongtu.Sandbox
         /// <param name="unitId">单位稳定标识。</param>
         /// <returns>当前显示对象；不存在时返回空。</returns>
         public Transform FindUnit(string unitId) => unitId != null && unitViews.TryGetValue(unitId, out SandboxUnitView view) ? view.transform : null;
+
+        /// <summary>查询原单位是否还在播放已收到的移动轨迹。</summary>
+        /// <param name="unitId">当前场景中的单位编号。</param>
+        /// <returns>单位仍有待播放轨迹点时为真。</returns>
+        public bool IsUnitAnimating(string unitId) =>
+            unitId != null && unitViews.TryGetValue(unitId, out SandboxUnitView view) && view.IsMoving;
 
         /// <summary>在选中单位的地面位置显示观察标记。</summary>
         /// <param name="unitId">当前选中单位。</param>
@@ -502,7 +565,50 @@ namespace Qiongtu.Sandbox
         /// <param name="positionX">横向业务坐标。</param>
         /// <param name="positionZ">纵向业务坐标。</param>
         /// <returns>仅用于显示的三维位置。</returns>
-        public static Vector3 Surface(float positionX, float positionZ) => new Vector3(positionX, Definition.SampleSurfaceHeight(positionX, positionZ), positionZ);
+        public static Vector3 Surface(float positionX, float positionZ) =>
+            new Vector3(positionX, SandboxMapFactory.SampleRoadSurfaceHeight(Definition, positionX, positionZ), positionZ);
+
+        /// <summary>从地图点击射线查找最近的桥面交点。</summary>
+        /// <param name="ray">从相机穿过鼠标位置的射线。</param>
+        /// <param name="point">有效桥面交点。</param>
+        /// <returns>射线落在桥面实际宽度内时为真。</returns>
+        public static bool TryBridgeDeckHit(Ray ray, out Vector3 point)
+        {
+            var definition = Definition;
+            float nearest = float.PositiveInfinity;
+            Vector3 nearestPoint = default;
+            foreach (var road in definition.roads)
+            {
+                if (!road.isBridge) continue;
+                var start = Array.Find(definition.nodes, node => node.id == road.startId);
+                var end = Array.Find(definition.nodes, node => node.id == road.endId);
+                TestDeck(new Vector2(start.x, start.z), new Vector2(end.x, end.z), road.width, road.surfaceHeight, road.surfaceHeight);
+            }
+            foreach (SandboxMapFactory.ShortBridge bridge in SandboxMapFactory.GetShortBridges(definition))
+                TestDeck(bridge.Start, bridge.End, bridge.Width, bridge.Height, bridge.EndHeight);
+            point = nearestPoint;
+            return !float.IsPositiveInfinity(nearest);
+
+            void TestDeck(Vector2 start, Vector2 end, float width, float height, float endHeight)
+            {
+                Vector2 direction = end - start;
+                Vector2 gradient = direction * ((endHeight - height) / direction.sqrMagnitude);
+                var deck = new Plane(new Vector3(-gradient.x, 1f, -gradient.y), new Vector3(start.x, height, start.y));
+                if (!deck.Raycast(ray, out float distance) || distance >= nearest) return;
+                Vector3 hit = ray.GetPoint(distance);
+                Vector2 offset = new Vector2(hit.x, hit.z) - start;
+                float fraction = Vector2.Dot(offset, direction) / direction.sqrMagnitude;
+                if (fraction < 0 || fraction > 1 || (offset - direction * fraction).sqrMagnitude > width * width * .25f) return;
+                nearest = distance;
+                nearestPoint = hit;
+            }
+        }
+
+        /// <summary>返回普通地表高度，供桥面之外的地图点击采样。</summary>
+        /// <param name="positionX">地图横坐标。</param>
+        /// <param name="positionZ">地图纵坐标。</param>
+        /// <returns>不含架空桥面的地表高度。</returns>
+        public static float GroundHeight(float positionX, float positionZ) => Definition.SampleHeight(positionX, positionZ);
 
         /// <summary>Find the highest triangulated terrain/bridge surface under an animated model's world bounds.</summary>
         public static float HighestSurface(Bounds bounds)
@@ -565,7 +671,7 @@ namespace Qiongtu.Sandbox
         /// <summary>构建当前角色可见的简化三维单位。</summary>
         /// <param name="unit">已投影的单位数据。</param>
         /// <returns>可点选的单位显示组件。</returns>
-        private SandboxUnitView BuildUnit(SandboxUnitData unit)
+        private SandboxUnitView BuildUnit(SandboxUnitData unit, bool preview = false)
         {
             var root = new GameObject(unit.id);
             root.transform.SetParent(unitRoot, false);
@@ -578,13 +684,36 @@ namespace Qiongtu.Sandbox
             foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>())
             { if (first) { bounds = renderer.bounds; first = false; } else bounds.Encapsulate(renderer.bounds); }
             model.transform.localPosition = new Vector3(0, -bounds.min.y, 0);
-            var collider = root.AddComponent<BoxCollider>();
-            collider.center = new Vector3(bounds.center.x, bounds.size.y / 2, bounds.center.z);
-            collider.size = Vector3.Max(bounds.size, new Vector3(3, 1.8f, 3));
+            if (!preview)
+            {
+                var collider = root.AddComponent<BoxCollider>();
+                collider.center = new Vector3(bounds.center.x, bounds.size.y / 2, bounds.center.z);
+                collider.size = Vector3.Max(bounds.size, new Vector3(3, 1.8f, 3));
+            }
             var view = root.AddComponent<SandboxUnitView>();
             view.Initialize(unit.id, unit.type, visual.transform, unit.side == SandboxRole.Red ? redMaterial.color : blueMaterial.color);
+            if (preview)
+            {
+                foreach (Collider collider in root.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
+                return view;
+            }
             var line = CreateLine("MovementRoute", unitRoot, new Vector3[0], 0.13f, new Color(0.88f, 0.77f, 0.35f));
             line.gameObject.SetActive(false); view.AttachRoute(line);
+            return view;
+        }
+
+        /// <summary>从当前显示的位置复制履带模型，仅在独立显示对象上播放两点间的移动。</summary>
+        /// <param name="source">当前席位已经投影的单位。</param>
+        /// <param name="destination">公开测试点的位置。</param>
+        /// <param name="seconds">显示动画的时长。</param>
+        public SandboxUnitView CreateMovementPreview(SandboxUnitData source, Vector3 destination, float seconds)
+        {
+            var original = FindUnit(source.id);
+            if (original == null || source.type != SandboxUnitType.Ground) return null;
+            var copy = source.Copy();
+            copy.id = source.id + "-preview";
+            var view = BuildUnit(copy, true);
+            view.PlayConfirmedTrace(new List<Vector3> { original.position, destination }, false, seconds);
             return view;
         }
 
@@ -611,6 +740,13 @@ namespace Qiongtu.Sandbox
             business = new Vector2(point.x / SandboxArmyLayout.MetersPerX, point.z / SandboxArmyLayout.MetersPerZ);
             return business.x >= 0 && business.x <= 120 && business.y >= 0 && business.y <= 80;
         }
+        /// <summary>在当前地图所选单位上播放手动测试回执动画。</summary>
+        /// <param name="unitId">收到回执的可见单位编号。</param>
+        /// <returns>模型可播放炮口动画时为真。</returns>
+        public bool PreviewReceiptAnimation(string unitId, SandboxUnitView partner) =>
+            attackPlayback && unitViews.TryGetValue(unitId, out var unit) && attackPlayback.PreviewReceipt(unit.CombatActor,
+                partner ? partner.CombatActor : null);
+
         private void LateUpdate()
         {
             Transform target = FindUnit(selectedUnit);
@@ -618,6 +754,8 @@ namespace Qiongtu.Sandbox
             UpdateSelectionProjection(target);
             if (target != null) selectionRing.SetPositions(Circle(Surface(target.position.x, target.position.z) + Vector3.up * 0.3f, 2.5f * SandboxUnitView.ModelScale));
             UpdateUnitRanges(target);
+            if (reconPulseStep >= 0)
+                visionRange.widthMultiplier = Mathf.Lerp(14f, 3f, (Time.unscaledTime - reconPulseStart) / .9f);
         }
 
         /// <summary>配置选中单位的视野、射程和服务范围显示。</summary>
@@ -625,8 +763,15 @@ namespace Qiongtu.Sandbox
         /// <param name="visionMeters">视野半径，单位为地图米。</param>
         /// <param name="attackMeters">射程半径，单位为地图米。</param>
         /// <param name="serviceMeters">服务半径，单位为地图米。</param>
-        public void SetUnitRanges(bool visible, float visionMeters, float attackMeters, float serviceMeters)
+        /// <param name="observationStep">无人机本次观察的播放步，负值表示关闭观察脉冲。</param>
+        public void SetUnitRanges(bool visible, float visionMeters, float attackMeters, float serviceMeters, int observationStep = -1)
         {
+            if (observationStep != reconPulseStep)
+            {
+                reconPulseStep = observationStep;
+                reconPulseStart = Time.unscaledTime;
+                visionRange.widthMultiplier = observationStep >= 0 ? 14f : 3f;
+            }
             var radii = new Vector3(visionMeters, attackMeters, serviceMeters);
             rangesDirty |= rangesVisible != visible || rangeRadii != radii;
             rangesVisible = visible;

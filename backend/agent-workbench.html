@@ -156,43 +156,163 @@ pre { max-height: 360px; overflow: auto; padding: 16px; border-radius: 4px; back
 .test-result { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; line-height: 1.7; }
 dialog { max-width: 480px; width: calc(100% - 48px); padding: 28px; border: 1px solid #aa9c66; border-radius: 14px; background: #15231e; color: #e3e8d5; }
 dialog::backdrop { background: #000a; }
+
+/* 五点工作台围绕对局决策组织信息，设置保留在准备侧栏。 */
+main { max-width: 1920px; margin: auto; }
+.eyebrow { display: block; margin-bottom: 6px; color: var(--gold); font-size: .7rem; letter-spacing: 2px; }
+.brand-mark { font-size: 1.6rem; border: 1px solid #6b7047; }
+.metrics .metric { display: block; }
+.metrics .metric strong { margin-top: 10px; font-size: 1.18rem; }
+.journey { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1px; padding: 0; margin: 0 0 24px; list-style: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--line); }
+.journey li { display: flex; gap: 15px; align-items: center; padding: 17px 20px; background: var(--surface); font-size: .88rem; }
+.journey b { color: var(--gold); font-size: 1.15rem; font-weight: 400; }
+.journey small { display: block; margin-top: 5px; color: var(--muted); font-size: .72rem; }
+.layout { grid-template-columns: minmax(0,1fr) 350px; gap: 24px; }
+.layout:has(#configPanel[hidden]) { grid-template-columns: minmax(0,1fr) 350px; }
+.layout:has(#configPanel[hidden]) > aside { display: grid; }
+.preparation-column { display: grid; gap: 20px; }
+.configuration-panel > summary { color: var(--gold-bright); font-weight: 600; }
+.configuration-panel { order: -1; }
+.configuration-panel > summary .section-tag { display: block; margin-top: 7px; }
+.configuration-panel .card-heading { margin-top: 20px; }
+.configuration-panel .fields { grid-template-columns: minmax(0,1fr); }
+.rule-card .card-heading { margin-bottom: 16px; }
+.rule-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+.rule-metrics div { min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 5px; background: var(--field); }
+.rule-metrics dt, .rule-note { color: var(--muted); font-size: .77rem; line-height: 1.65; }
+.rule-metrics dd { margin: 4px 0 0; color: var(--gold-bright); font-size: 1.18rem; font-variant-numeric: tabular-nums; }
+.rule-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.rule-section h3 { margin: 0 0 8px; font-size: .87rem; color: var(--gold-bright); }
+.rule-note { margin: 8px 0 0; }
+.rule-score { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.rule-score div { padding: 8px 5px; border-radius: 4px; text-align: center; background: #333f2a; }
+.rule-score div:nth-child(2) { background: #403428; }
+.rule-score div:nth-child(3) { background: #204033; }
+.rule-score dt { font-size: .73rem; }
+.rule-score dd { margin: 2px 0 0; color: var(--gold-bright); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.rule-list { margin: 0; font-size: .78rem; }
+.rule-list div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 0; }
+.rule-list dt { color: var(--muted); }
+.rule-list dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.rule-card details { margin-top: 14px; }
+.planning-card p { margin: 12px 0 18px; line-height: 1.9; }
+.planning-card .card-heading { margin-bottom: 12px; }
+#hostPanel { margin: 0; }#controlModeField { margin: 0; }
+.score-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.score-cell { padding: 14px; background: var(--field); border: 1px solid var(--line-soft); border-radius: 5px; color: var(--muted); font-size: .76rem; }
+.score-cell strong { display: block; margin-top: 10px; color: var(--gold-bright); font-size: 1.25rem; font-weight: 500; }
+.candidate-list { display: grid; gap: 10px; text-align: left; }
+.candidate-task { padding: 16px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); }
+.candidate-task header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }.candidate-task p { margin: 10px 0 0; font-size: .78rem; }
+.agent-status-panel { margin-bottom: 24px; }
+.team-status-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
+.team-status-grid.single-team { grid-template-columns: minmax(0,1fr); }
+.team-status { min-width: 0; padding: 20px; border: 1px solid var(--line); border-top: 2px solid var(--red); border-radius: 6px; background: var(--field); }
+.team-status.blue { border-top-color: var(--blue); }
+.team-status header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.team-status h3 { margin: 0; color: var(--red); font-size: 1rem; }.team-status.blue h3 { color: var(--blue); }
+.team-status .muted { margin: 10px 0 16px; }
+.agent-status-list { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
+.agent-status-card { min-width: 0; padding: 12px 10px; border: 1px solid var(--line-soft); border-radius: 5px; }
+.agent-status-card strong { display: block; margin-bottom: 10px; font-size: .83rem; font-weight: 500; }
+.agent-status-card .badge { padding: 3px 5px; overflow-wrap: anywhere; }
+.agent-status-card [data-state="running"] { color: var(--gold-bright); background: #4b462b; }
+.agent-status-card [data-state="failed"],.agent-status-card [data-state="interrupted"] { color: #efb79b; background: #4a3028; }
+.agent-status-card [data-state="succeeded"] { color: #bcd6bf; background: #284333; }
+@media (max-width: 1100px) { .agent-status-list { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 700px) { .team-status-grid { grid-template-columns: minmax(0,1fr); }.team-status { padding: 16px; }.agent-status-list { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@media (max-width: 450px) { .agent-status-list { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+#runs { min-height: 100px; text-align: left; }#decisionActions { padding-top: 20px; margin-top: 20px; border-top: 1px solid var(--line); }
+#mapReleaseChecks { white-space: pre-wrap; }
+.points-table:has(#points:empty)::after { content: "连接符合总册的五点对局后，显示本局冻结的控制点"; }
+.tasks-table:has(#tasks:empty)::after { content: "暂无本方已采用任务；等待本轮共同处理"; }
+#result { margin: 0; }
+@media (max-width: 1150px) { .layout,.layout:has(#configPanel[hidden]) { grid-template-columns: minmax(0,1fr) 300px; gap: 18px; }.panel,.execution-section { padding: 20px; }.journey li { padding: 15px 12px; gap: 10px; }.journey small { line-height: 1.6; } }
+@media (max-width: 900px) { .layout,.layout:has(#configPanel[hidden]) { grid-template-columns: minmax(0,1fr); }.preparation-column { grid-template-columns: repeat(2,minmax(0,1fr)); }.journey { grid-template-columns: repeat(2,minmax(0,1fr)); }.roles { grid-template-columns: repeat(2,minmax(0,1fr)); }.role:nth-child(2) { padding-right: 0; border-right: 0; }.role:nth-child(3) { padding-left: 0; } }
+@media (max-width: 600px) { .preparation-column { grid-template-columns: minmax(0,1fr); }.metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }.metric:nth-child(3) { border-right: 1px solid var(--line-soft); }.metric:nth-child(even) { border-right: 0; }.metrics .metric:last-child { grid-column: span 2; }.score-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }.journey { gap: 1px; }.journey li { padding: 13px 10px; align-items: flex-start; }.journey b { font-size: .9rem; }.journey small { font-size: .65rem; }.journey span { font-size: .78rem; }.eyebrow { display: block; }.actions > button { flex: 1 1 auto; }.panel,.execution-section { padding: 18px; }.configuration-panel .fields { grid-template-columns: minmax(0,1fr); } }
 </style>
 <main>
 <header class="page-header">
-    <div class="brand">
-        <div class="brand-mark" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M16 2v6m0 16v6M2 16h6m16 0h6M8 8l16 16M24 8 8 24" stroke="currentColor" stroke-width="1"/><path d="m16 7 9 9-9 9-9-9 9-9Z" stroke="currentColor" stroke-width="1.5"/><circle cx="16" cy="16" r="3" fill="currentColor"/></svg></div>
-        <div><div class="eyebrow">穹图 / 协同控制中心</div><h1>多智能体协同工作台</h1><div class="page-subtitle">独立配置红蓝模型 · 规则工具校验 · 本方确认后执行</div></div>
-    </div>
-    <nav class="header-navigation" aria-label="返回导航">
-        <a class="button back-link" href="/"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m7 3-5 5 5 5M2 8h12" stroke="currentColor" stroke-width="1.3"/></svg>返回三维沙盘</a>
-        <a class="button back-link" href="/#settings"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m7 3-5 5 5 5M2 8h12" stroke="currentColor" stroke-width="1.3"/></svg>返回设置</a>
-    </nav>
+    <div class="brand"><div class="brand-mark" aria-hidden="true">岚</div><div><div class="eyebrow">青岚 · 五点规则总册 v1.1</div><h1>多智能体协同工作台</h1><div class="page-subtitle">开局配置 · 对局状态 · 任务进度</div></div></div>
+    <nav class="header-navigation" aria-label="返回导航"><a class="button back-link" href="/">← 返回三维沙盘</a><a class="button back-link" href="/#settings">对局设置</a></nav>
 </header>
 <section class="panel toolbar" aria-label="席位接入">
-    <div class="toolbar-title"><strong>席位接入</strong><span>选择本方身份，连接当前沙盘对局</span></div>
-    <label>当前席位<select id="role"><option value="red">红方操作员</option><option value="blue">蓝方操作员</option><option value="host">中立主持人</option></select></label>
-    <button id="connect" class="primary">连接当前对局</button><button id="refresh" class="icon-button" title="手动刷新状态（已每 3 秒自动刷新）" aria-label="手动刷新状态" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 19.6 10M4.4 14A8 8 0 0 0 17.9 17.9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <span id="connection" class="connection-state">尚未连接，令牌仅在本页内存中保留</span>
+    <span id="connection" class="connection-state">尚未连接 · 请选择席位接入当前对局</span>
+    <label>当前席位<select id="role" aria-label="当前席位"><option value="red">红方操作员</option><option value="blue">蓝方操作员</option><option value="host">中立主持人</option></select></label>
+    <button id="connect" class="primary">连接当前对局</button><button id="refresh" class="icon-button" title="手动刷新状态（已每 3 秒自动刷新）" aria-label="手动刷新状态" disabled>↻</button>
 </section>
-<div class="metrics" aria-label="对局概览">
-    <div class="metric">对局阶段<strong id="phase">—</strong></div>
-    <div class="metric">当前仿真步<strong id="step">—</strong></div>
-    <div class="metric red-metric">红方胜利分<strong id="redScore">—</strong></div>
-    <div class="metric blue-metric">蓝方胜利分<strong id="blueScore">—</strong></div>
-    <div class="metric">运行规则<strong id="ruleStatus">未连接</strong></div>
+<div class="metrics" aria-label="当前权威状态">
+    <div class="metric">对局阶段<strong id="phase">—</strong></div><div class="metric">权威时间 / 仿真步<strong id="step">—</strong></div>
+    <div class="metric">红方公开控点分<strong id="redScore">—</strong></div><div class="metric">蓝方公开控点分<strong id="blueScore">—</strong></div><div class="metric">运行规则<strong id="ruleStatus">未连接</strong></div>
 </div>
-<div id="feedback" class="status" role="status">先在三维沙盘完成兵营与单位部署。主持人可以在准备阶段启用协同测试规则。</div>
-<section id="hostPanel" class="panel" hidden><div class="card-heading"><h2>主持人控制</h2><span class="section-tag">对局管理</span></div><p id="hostNotice" class="hint">“启用协同测试”仅对当前准备中的空间测试局生效，冻结占点、观察和补给测试参数。保留地图点位；交战、维修、运输及事件效果未启用。桥上桥下与地图公平性仍需正式验收。</p><div class="actions"><label>五点开局模式<select id="controlMode"><option value="manual">人工确认</option><option value="auto">AI自动</option></select></label><button id="retryPlanning" hidden disabled>恢复共同规划</button><button id="enableRules">启用协同测试</button><button data-command="start_game">开始对局</button><button id="togglePlayback" disabled>继续播放</button><button data-command="advance_step" class="primary">推进一步</button></div></section>
+<div id="feedback" class="status" role="status">先连接席位核对本局规则。五点规则是否可启用，以服务端地图发布校验为准。</div>
+<section id="agentStatusPanel" class="panel agent-status-panel" aria-label="智能体状态与 AI 配置"><div class="card-heading"><h2 id="agentStatusTitle">红蓝双方智能体状态</h2><span class="section-note">每方四个角色 · 每3秒刷新 · 按席位显示</span></div><div id="roles" class="team-status-grid"></div></section>
+<ol class="journey" aria-label="五点对局流程"><li><b>01</b><span>开局准备<small>自定义编制、部署与模型</small></span></li><li><b>02</b><span>选择模式<small>人工持续任务 / AI自动</small></span></li><li><b>03</b><span>下达任务<small>人工逐单位下达 / AI共同规划</small></span></li><li><b>04</b><span>沙盘执行<small>统一播放，5秒完整结算</small></span></li></ol>
 <div class="layout">
-    <aside>
-        <section id="configPanel" class="panel">
+    <div class="operations-column">
+        <section id="planningPanel" class="panel planning-card">
+            <div class="card-heading"><h2 id="planningTitle">接入对局后开始</h2><span id="planningMode" class="badge">等待连接</span></div>
+            <div id="fivepointPlanning"><p id="planningSummary">连接后核对本局规则与共同边界。准备阶段不消耗仿真时间。</p><p id="boundaryStatus" class="muted">每 60 仿真秒进入同一个共同规划边界。</p></div>
+            <div class="actions"><a id="unitTaskLink" class="button" href="/" hidden>前往沙盘下达单位任务</a><button id="plan" class="primary" hidden disabled>启动双方本轮共同规划</button><button id="ready" hidden disabled>确认本方初始配置</button><button id="checkPending" hidden>核对原请求结果</button></div>
+            <p id="planningRules" class="muted">AI自动对局每5仿真秒完整结算，每60仿真秒双方共同规划；整轮120现实秒，等待期间规则时间不增加。</p>
+        </section>
+        <section id="hostPanel" class="panel" hidden><div class="card-heading"><h2>主持人操作</h2><span class="section-tag">仅管理公共流程</span></div><p id="hostNotice" class="hint"></p><div class="actions"><label id="controlModeField">开局控制模式<select id="controlMode"><option value="manual">人工 · 单单位持续任务</option><option value="auto">AI自动</option></select></label><button id="publishMap" disabled>校验并发布地图</button><button id="enableRules" disabled>冻结并启用五点规则</button><button id="retryPlanning" hidden disabled>恢复共同规划</button><a class="button" href="/">前往沙盘播放</a></div><p id="freezeStatus" class="status" role="status" aria-live="polite" hidden></p><details id="mapReleaseDetails" hidden><summary>地图发布验收明细</summary><div id="mapReleaseChecks"></div></details></section>
+        <section id="scorePanel" class="panel" hidden><div class="card-heading"><h2 id="scoreTitle">本方得分与资源</h2><span class="section-tag">对方私有账户在终局前隐藏</span></div><div id="ownScores" class="score-grid"></div><p id="ownResources" class="muted"></p></section>
+        <section class="execution-section"><div class="card-heading"><h2>五点控制态势</h2><span id="pointsCaption" class="section-note">五个等权控制点 · 等待本局冻结数据</span></div><div class="table-wrap points-table"><table><thead><tr><th>控制点</th><th>归属</th><th>状态</th><th>本方连续进度</th><th>计分条件</th></tr></thead><tbody id="points"></tbody></table></div></section>
+        <section id="candidatePanel" class="panel analysis-panel"><div class="card-heading"><h2 id="analysisTitle">本轮本方候选方案</h2><span id="candidateCaption" class="section-tag">与当前共同边界绑定</span></div><div id="runs">尚未连接。双方只查看各自候选；主持人仅查看公共处理状态。</div><div id="decisionActions" class="actions" hidden><button id="adoptCandidate" class="primary" disabled>采用本轮本方候选</button><button id="rejectCandidate" disabled>驳回并保留合法旧任务</button></div></section>
+        <section id="executionTasks" class="execution-section"><div class="card-heading"><h2>本方执行任务队列</h2><span class="section-note">按单位查看已下达任务的执行状态</span></div><div class="table-wrap tasks-table"><table><thead><tr><th>任务 / 单位</th><th>动作</th><th>依赖</th><th>状态及原因</th></tr></thead><tbody id="tasks"></tbody></table></div></section>
+        <p id="result" class="hint">本页显示权威状态。观看进度与播放速度请在三维沙盘管理。</p>
+        <section id="finalPanel" class="panel" hidden><div class="card-heading"><h2>终局公开结算</h2><span class="section-tag">按服务端精确值裁决</span></div><div class="table-wrap"><table><thead><tr><th>阵营</th><th>占点 / 70</th><th>击毁 / 20</th><th>资源 / 30</th><th>总分 / 120</th></tr></thead><tbody id="finalScores"></tbody></table></div></section>
+        <details class="panel rules-panel"><summary>技术详情 · 当前规则快照</summary><pre id="limitations">尚未连接。</pre></details>
+    </div>
+    <aside class="preparation-column">
+        <section class="panel rule-card" aria-labelledby="ruleCardTitle">
+            <div class="card-heading"><h2 id="ruleCardTitle">五点对局规则</h2><span class="section-tag">总册 v1.1</span></div>
+            <dl class="rule-metrics">
+                <div><dt>等权控制点</dt><dd id="ruleCardPoints">5 个</dd></div>
+                <div><dt>仿真时限</dt><dd id="ruleCardDuration">60 分钟</dd></div>
+            </dl>
+            <p class="rule-note">坦克和保障车连续有效驻留 30 秒可推进一个阶段。敌方据点先中立化，再占领。无人机负责侦察。</p>
+            <div class="rule-section">
+                <h3>计分上限 · 120 分</h3>
+                <dl class="rule-score">
+                    <div><dt>占点</dt><dd>70</dd></div>
+                    <div><dt>击毁</dt><dd>20</dd></div>
+                    <div><dt>期末资源</dt><dd>30</dd></div>
+                </dl>
+                <p class="rule-note">已占据点在无敌方合格单位在场时累计占点分。期末资源按剩余比例计分，能源 15 分、弹药 9 分、材料 6 分。</p>
+            </div>
+            <div class="rule-section">
+                <h3>结算与规划</h3>
+                <dl class="rule-list">
+                    <div><dt>完整结算</dt><dd id="ruleCardSettlement">待连接</dd></div>
+                    <div id="ruleCardModeRow" hidden><dt>本局模式</dt><dd id="ruleCardMode"></dd></div>
+                    <div id="ruleCardPlanningRow"><dt>AI 共同规划</dt><dd id="ruleCardPlanning">每 60 仿真秒</dd></div>
+                    <div id="ruleCardBudgetRow"><dt>整轮模型规划时限</dt><dd>120 现实秒</dd></div>
+                </dl>
+                <p id="ruleCardClockNote" class="rule-note" hidden></p>
+            </div>
+            <div class="rule-section">
+                <h3>胜负判定</h3>
+                <p class="rule-note">一方全灭则该方告负。双方同一步全灭或打满时限，先比未舍入总分，再比有效控点量，仍相同则平局。</p>
+            </div>
+            <details>
+                <summary>开局冻结与特殊终局</summary>
+                <p class="rule-note">每方至少部署一个单位。开局冻结双方编制、兵营、五点、资源与击毁分母、地图和规则版本、控制模式及模型配置。</p>
+                <p class="rule-note">单方投降告负，同一边界双方投降判平局。技术中止保留统计。</p>
+            </details>
+        </section>
+        <details id="configPanel" class="panel configuration-panel"><summary>配置 AI 服务 <span class="section-tag">填写接口、模型与预算 · 开局冻结</span></summary>
             <div class="card-heading"><h2 id="configTitle">本方模型配置</h2><span class="section-tag">独立配置</span></div>
-            <p class="muted config-description">配置本方模型服务，红蓝参数分别保存。实际密钥从后端进程的环境变量读取。</p>
-            <label>官方服务快速填写<select id="providerPreset"><option value="">保留当前配置</option><option value="kimi">Kimi 官方接口</option><option value="deepseek">DeepSeek 官方接口</option></select></label><p class="muted">填写后请核对账户已开通的模型，再保存本方配置。</p>
-            <h3>建议生成模型</h3><label class="enable-row"><input id="enabled" type="checkbox">启用本方模型服务</label>
-            <label>接口根地址<input id="base_url" placeholder="https://你的模型服务/v1" autocomplete="off"></label>
-            <label>模型标识<input id="model" placeholder="填写服务中的模型名"></label>
-            <label>密钥环境变量名<input id="credential_ref" placeholder="RED_AI_API_KEY" autocomplete="off"></label>
+            <p class="muted config-description">点击“保存本方配置”后，接口、模型、密钥与角色参数会保存在本机。刷新后接入本方席位即可恢复。</p>
+            <label>模型服务快速填写<select id="providerPreset"><option value="">保留当前配置</option><option value="kimi">Kimi 官方接口</option><option value="deepseek">DeepSeek 官方接口</option><option value="ollama">本地模型 · Ollama</option></select></label>
+            <h3>大语言模型服务</h3><label class="enable-row"><input id="enabled" type="checkbox">启用本方 AI 服务</label>
+            <label>API 根地址（Base URL）<input id="base_url" placeholder="https://你的模型服务/v1" autocomplete="off"></label>
+            <label>模型名称（Model）<input id="model" placeholder="填写服务中的模型名"></label>
+            <div id="ollamaPicker" hidden><label>已安装的本地模型<select id="ollamaModels"><option value="">选择模型</option></select></label><button type="button" id="refreshOllama">刷新本机列表</button><p class="muted" id="ollamaStatus" role="status"></p></div>
+            <label id="modelKeyField">API 密钥<input id="api_key" type="password" placeholder="直接输入密钥，留空保持已保存密钥" autocomplete="new-password"></label>
+            <p id="credentialNotice" class="muted" hidden>本局参数已冻结。空闲规划边界可单独补充本方密钥，模型、预算、策略与部署保持锁定。</p>
+            <button id="saveCredential" type="button" hidden>仅保存本方 API 密钥</button>
             <details class="advanced-settings"><summary>调用参数与角色策略</summary>
                 <div class="fields"><label>采样温度（留空使用服务默认）<input id="temperature" type="number" step="0.1" min="0" max="2"></label><label>单次输出上限<input id="max_output_tokens" type="number" min="256" max="8192"></label><label>单次超时 / 秒<input id="timeout_seconds" type="number" min="1" max="120"></label><label>总 token 预算<input id="max_total_tokens" type="number" min="1024" max="200000"></label></div>
                 <div class="fields"><label>输出上限参数<select id="output_token_parameter"><option value="max_tokens">max_tokens</option><option value="max_completion_tokens">max_completion_tokens</option></select></label><label>推理强度<select id="reasoning_effort"><option value="">使用服务默认</option><option value="low">低</option><option value="high">高</option><option value="max">最高</option></select></label></div>
@@ -200,72 +320,85 @@ dialog::backdrop { background: #000a; }
             </details>
             <button type="button" data-test-model="model">测试建议生成连接</button>
             <p id="test-model" class="test-result" role="status">尚未测试；测试不保存草稿。</p>
-            <div id="retrievalForms"></div>
-            <p class="hint">启用向量检索后，规划使用本方模型检索冻结规则语料；未启用时保留原流程。只启用重排序时需要已有 LightRAG 就绪。首次建立向量缓存会调用语料嵌入，规划和检索可能产生费用；不会改动现有 LightRAG 索引。</p>
+            <details><summary>五点总册检索配置与连接诊断</summary><p class="hint">当前检索语料对应青岚五点总册 v1.1，只用于规则解释、准备检查和方案讨论。检索结果不能直接生成执行指令。</p><div id="retrievalForms"></div></details>
             <button id="saveConfig" class="primary">保存本方配置</button><p id="modelStatus" class="muted">模型未配置</p>
-        </section>
-
-    </aside>
-    <div class="operations-column">
-        <section id="planningPanel" class="panel planning-card">
-            <div class="card-heading"><h2 id="planningTitle">规划与准备</h2><span id="planningMode" class="section-tag">人工确认</span></div>
-            <div class="planning-body"><label>本次规划目标<textarea id="reason" rows="3">围绕三个共享控制点，协调侦察、陆兵与保障，生成可执行且资源足够的分工方案。</textarea></label>
-            <div class="actions"><button id="plan" class="primary">启动四角色规划</button><button id="ready">本方准备完成</button><button id="checkPending" hidden>核对原请求结果</button></div></div>
-            <div id="fivepointPlanning" hidden><p id="planningSummary"></p><p id="boundaryStatus" class="muted"></p><div id="decisionActions" class="actions" hidden><button id="adoptCandidate" class="primary" disabled>采用本轮本方候选</button><button id="rejectCandidate" disabled>驳回并保留合法旧任务</button></div><p id="planningRules" class="muted">每5仿真秒完整结算，每60仿真秒双方共同规划；整轮120现实秒，等待期间规则时间不增加。</p></div><p class="muted">分析不会自动采用或移动单位。已成功的报告可从检查点复用；恢复分析可能再次调用未完成的模型请求。</p>
-        </section>
-        <section id="knowledgePanel" class="panel"><div class="card-heading"><h2>规则检索验证</h2><span class="section-tag">只读 · 使用已保存配置</span></div><label>问题<textarea id="knowledgeQuestion" maxlength="2000" rows="2">占领控制点有哪些关键条件？</textarea></label><button id="queryKnowledge">检索规则原文（可能产生费用）</button><details><summary>检索结果与来源</summary><pre id="knowledgeResult">尚未检索。请先保存本方配置；不发送当前未保存草稿。</pre></details></section>
-        <section class="panel agent-overview">
-            <div class="card-heading"><h2>协同智能体</h2><span class="section-note">三个兵种并行 · 总指挥汇总</span></div>
-            <section class="roles" id="roles" aria-label="四角色运行状态">
-                <article class="role"><h3>总指挥</h3><span class="badge">待接入</span><p class="muted">汇总局势，协调目标与任务分工</p></article>
-                <article class="role"><h3>侦察</h3><span class="badge">待接入</span><p class="muted">维护观察信息，报告态势与未知项</p></article>
-                <article class="role"><h3>陆兵</h3><span class="badge">待接入</span><p class="muted">执行地面机动、占领与守点任务</p></article>
-                <article class="role"><h3>保障</h3><span class="badge">待接入</span><p class="muted">统筹资源需求，安排补给与服务</p></article>
-            </section>
-        </section>
-        <section class="panel analysis-panel"><div class="card-heading"><h2 id="analysisTitle">本方分析与待确认方案</h2><span class="section-tag">本方建议</span></div><div id="runs" class="muted">连接红方或蓝方后，在此查看运行记录与待确认方案。</div></section>
-        <section class="execution-panel">
-            <div class="execution-grid">
-                <section class="execution-section">
-                    <div class="card-heading"><h2>控制点状态</h2><span id="pointsCaption" class="section-note">共享控制区 A / B / C</span></div>
-                    <div class="table-wrap points-table"><table><thead><tr><th>控制点</th><th>归属</th><th>状态</th><th>连续进度</th><th>导航检查</th></tr></thead><tbody id="points"></tbody></table></div>
-                </section>
-                <section class="execution-section">
-                    <div class="card-heading"><h2>单位任务队列</h2><span class="section-note">依赖完成后按步执行</span></div>
-                    <div class="table-wrap tasks-table"><table><thead><tr><th>任务 / 单位</th><th>动作</th><th>依赖</th><th>状态及原因</th></tr></thead><tbody id="tasks"></tbody></table></div>
-                </section>
-            </div>
-            <p id="result" class="muted"></p>
-        </section>
-
-        <details class="panel rules-panel"><summary>技术详情 · 协同流程与规则</summary><p class="muted">规划经规则校验后，由本方确认执行。展开查看流程和原始规则。</p>
-        <div class="flow-panel"><span class="flow-caption">协同执行流程</span><div class="flow"><span>冻结本方局势</span>→<span>兵种并行分析</span>→<span>总指挥协调</span>→<span>规则校验</span>→<span>本方确认</span>→<span>按步执行</span></div></div>
-        <details><summary>当前规则与限制 · 原始数据</summary><pre id="limitations">尚未启用协同测试。</pre></details>
         </details>
-    </div>
+        <details id="knowledgePanel" class="panel"><summary>五点总册规则诊断</summary><p class="hint">当前语料为青岚五点总册 v1.1。检索只使用本方已保存配置和当前规则原文，结果用于诊断和方案讨论，不授予执行权限。</p><label>诊断问题<textarea id="knowledgeQuestion" maxlength="2000" rows="2">返回当前五点总册的规则版本、计分方式与适用范围。</textarea></label><button id="queryKnowledge" disabled>检索五点规则语料</button><details><summary>检索结果与来源</summary><pre id="knowledgeResult">尚未检索。</pre></details></details>
+    </aside>
 </div>
-<footer class="page-footer"><span>穹图 · 多智能体协同控制台</span><span>本方确认后执行 / 规则工具统一校验</span></footer>
+<footer class="page-footer"><span>穹图 · 青岚五点协同控制台</span><span>令牌仅保留在本页内存 · 不自动发起模型付费调用</span></footer>
 </main>
 <dialog id="testConfirm" aria-labelledby="testConfirmTitle"><h2 id="testConfirmTitle">确认模型连接测试</h2><p id="testConfirmDescription"></p><p class="hint">将发送少量合成测试文本，可能产生供应商费用。不发送对局、聊天或私有资料，不保存配置、不自动重试。超时不代表未计费。</p><div class="actions"><button id="cancelModelTest">取消</button><button id="confirmModelTest" class="primary">同意费用并测试</button></div></dialog>
 <script>
 'use strict';
-const apiBase='__AGENT_API_BASE__', mapHash='__AGENT_MAP_HASH__';
-const roleNames={commander:'总指挥',recon:'侦察',ground:'陆兵',support:'保障'};
-const statusNames={queued:'排队',running:'执行中',waiting:'等待条件',waiting_human:'等待本方确认',succeeded:'完成',failed:'失败',stale:'依据失效',cancelled:'取消',preparing:'准备',paused:'暂停',awaiting_confirmation:'等待方案确认',finished:'结束',neutral:'中立',controlled:'已控制',capturing:'占领中',neutralizing:'中立化中',contested:'争夺中',test_surface_verified:'测试地表通过',needs_verification:'待核验'};
-const actionNames={move:'移动',observe:'观察',capture:'占领',hold:'守点',resupply:'补给',wait:'等待'};
-let session=null,view=null,configuration=null,pending=null,refreshing=false,configBusy=false,testDraft=null,configurationFrozen=false;
+const apiBase='__AGENT_API_BASE__', mapHash='__AGENT_MAP_HASH__', captureLayoutHash='__AGENT_CAPTURE_LAYOUT_SHA256__';
+const roleNames={commander:'总指挥',recon:'侦察',ground:'坦克',support:'保障'};
+const statusNames={queued:'排队',running:'执行中',waiting:'等待条件',waiting_human:'等待本方确认',succeeded:'完成',failed:'失败',stale:'依据失效',cancelled:'取消',completed:'完成',blocked:'条件受阻',pending:'待执行',preparing:'准备',paused:'暂停',awaiting_confirmation:'等待方案确认',finished:'结束',neutral:'中立',controlled:'已控制',capturing:'占领中',neutralizing:'中立化中',contested:'争夺中',test_surface_verified:'测试地表通过',needs_verification:'待核验'};
+const actionNames={move:'移动',observe:'观察',capture:'占领',hold:'守点',wait:'等待',attack:'攻击',move_attack:'移动交战',takeoff:'起飞',land:'降落',service:'野外服务',camp:'兵营补给',patrol:'巡查'};
+let session=null,view=null,configuration=null,pending=null,refreshing=null,configBusy=false,testDraft=null,configurationFrozen=false,frozenConfigurationLoaded=false,frozenConfigurationBranch=null;
+let freezeFeedback=null, freezing=false, publishingMap=false, mapReportKey=null;
 const element=id=>document.getElementById(id);
+const seatNames={red:'红方操作员',blue:'蓝方操作员',host:'中立主持人'};
+const connectionStorageKey='qiongtu.workbench.connection.v1:';
 const text=value=>String(value??'—');
 const escaped=value=>text(value).replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 function feedback(message,error=false){element('feedback').textContent=message;element('feedback').classList.toggle('error',error);}
 const modelKinds={model:'建议生成',embedding:'向量检索',rerank:'重排序'};
-element('retrievalForms').innerHTML=['embedding','rerank'].map(kind=>`<details class="model-section"><summary>${modelKinds[kind]}模型配置与连接测试</summary><label class="enable-row"><input id="${kind}_enabled" type="checkbox">启用${modelKinds[kind]}</label><label>接口根地址<input id="${kind}_base_url" placeholder="https://你的服务/v1" autocomplete="off"></label><label>模型标识<input id="${kind}_model"></label><label>密钥环境变量名<input id="${kind}_credential_ref" placeholder="${kind==='embedding'?'RED_EMBEDDING_API_KEY':'RED_RERANK_API_KEY'}" autocomplete="off"></label><div class="fields"><label>超时 / 秒<input id="${kind}_timeout_seconds" type="number" min="1" max="120"></label>${kind==='embedding'?'<label>向量维度<input id="embedding_dimensions" type="number" min="1" max="8192"></label><label>召回条数<input id="embedding_top_k" type="number" min="1" max="20"></label>':'<label>保留条数<input id="rerank_top_n" type="number" min="1" max="20"></label>'}</div>${kind==='embedding'?'<label>冻结规则版本<input id="embedding_knowledge_version" value="conquest-v1-20261110"></label><p class="muted">兼容 OpenAI /embeddings；模型、维度、凭据或语料变化后自动重新建立内存缓存。模型返回维度必须完全匹配。</p>':'<p class="muted">兼容 /rerank 的 results[index, relevance_score] 协议。只重排已验证的原文，不能修改规则或创建执行授权。</p>'}<button type="button" data-test-model="${kind}">测试${modelKinds[kind]}连接</button><p id="test-${kind}" class="test-result" role="status">尚未测试；测试不保存草稿。</p></details>`).join('');
-const retrievalFields={embedding:['base_url','model','credential_ref','timeout_seconds','dimensions','top_k','knowledge_version'],rerank:['base_url','model','credential_ref','timeout_seconds','top_n']};
+const ollamaBase = 'http://127.0.0.1:11434/v1';
+let ollamaRequest = 0;
+
+/**
+ * 根据消息接口地址切换本机模型列表与密钥输入。
+ * @returns {boolean} 当前接口是否为本机 Ollama。
+ */
+function showOllamaFields() {
+    const local = element('base_url').value.trim().replace(/\/+$/, '') === ollamaBase;
+    element('ollamaPicker').hidden = !local;
+    element('modelKeyField').hidden = local;
+    if (local) {
+        element('api_key').value = '';
+        element('saveCredential').hidden = true;
+        element('credentialNotice').hidden = true;
+    }
+    return local;
+}
+
+/**
+ * 读取 Ollama 已安装模型，只更新当前席位的配置草稿。
+ * @returns {Promise<void>} 模型列表或连接提示已更新。
+ */
+async function loadOllamaModels() {
+    const sequence = ++ollamaRequest;
+    const seat = session;
+    const picker = element('ollamaModels');
+    const status = element('ollamaStatus');
+    const current = () => sequence === ollamaRequest && seat === session && !element('ollamaPicker').hidden;
+    picker.replaceChildren(new Option('选择模型', ''));
+    status.textContent = '正在读取本机 Ollama…';
+    try {
+        const response = await fetch('http://127.0.0.1:11434/api/tags', {
+            credentials:'omit', redirect:'error', cache:'no-store', signal:AbortSignal.timeout(5000)
+        });
+        if (!response.ok) throw Error();
+        const {models} = await response.json();
+        if (!Array.isArray(models)) throw Error();
+        if (!current()) return;
+        const names = models.filter(item => item && typeof item.name === 'string' && !item.remote_model && !item.remote_host && !item.name.endsWith(':cloud')).map(item => item.name);
+        for (const name of names) picker.add(new Option(name, name));
+        if (names.length === 1 && !element('model').value && !configurationFrozen && !configBusy) element('model').value = names[0];
+        picker.value = names.includes(element('model').value) ? element('model').value : '';
+        status.textContent = names.length ? '已发现 ' + names.length + ' 个本地模型，调用本机 Ollama 无需密钥。' : '本机 Ollama 尚无已安装模型。';
+    } catch {
+        if (current()) status.textContent = '未能读取模型列表。请确认本机 Ollama 正在运行，也可手动填写已安装的模型名称。';
+    }
+}
+element('retrievalForms').innerHTML=['embedding','rerank'].map(kind=>`<details class="model-section"><summary>${modelKinds[kind]}模型配置与连接测试</summary><label class="enable-row"><input id="${kind}_enabled" type="checkbox">启用${modelKinds[kind]}</label><label>接口根地址<input id="${kind}_base_url" placeholder="https://你的服务/v1" autocomplete="off"></label><label>模型标识<input id="${kind}_model"></label><label>API 密钥<input id="${kind}_api_key" type="password" placeholder="直接输入密钥，留空保持已保存密钥" autocomplete="new-password"></label><div class="fields"><label>超时 / 秒<input id="${kind}_timeout_seconds" type="number" min="1" max="120"></label>${kind==='embedding'?'<label>向量维度<input id="embedding_dimensions" type="number" min="1" max="8192"></label><label>召回条数<input id="embedding_top_k" type="number" min="1" max="20"></label>':'<label>保留条数<input id="rerank_top_n" type="number" min="1" max="20"></label>'}</div>${kind==='embedding'?'<label>冻结规则版本<input id="embedding_knowledge_version" value="qinglan-fivepoint-custom-v1.1"></label><p class="muted">兼容 OpenAI /embeddings；模型、维度、密钥或当前规则语料变化后自动重新建立内存缓存。模型返回维度必须完全匹配。</p>':'<p class="muted">兼容 /rerank 的 results[index, relevance_score] 协议。只重排当前五点规则原文，不能修改规则或创建执行授权。</p>'}<button type="button" data-test-model="${kind}">测试${modelKinds[kind]}连接</button><p id="test-${kind}" class="test-result" role="status">尚未测试；测试不保存草稿。</p></details>`).join('');
+const retrievalFields={embedding:['base_url','model','api_key','timeout_seconds','dimensions','top_k','knowledge_version'],rerank:['base_url','model','api_key','timeout_seconds','top_n']};
 function readConfiguration(){
     if(!session||!configuration)throw Error('请先连接红方或蓝方席位');
     for(const input of element('configPanel').querySelectorAll('input,select'))if(!input.checkValidity()){for(let parent=input.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;input.reportValidity();throw Error('请检查配置字段的格式和范围');}
     const updated=structuredClone(configuration);
-    for(const name of ['base_url','model','credential_ref'])updated.model[name]=element(name).value.trim();
+    for(const name of ['base_url','model','api_key'])updated.model[name]=element(name).value.trim();
     for(const name of ['max_output_tokens','timeout_seconds'])updated.model[name]=Number(element(name).value);
     updated.model.temperature=element('temperature').value.trim()===''?null:Number(element('temperature').value);
     updated.model.output_token_parameter=element('output_token_parameter').value;
@@ -279,11 +412,11 @@ function readConfiguration(){
     document.querySelectorAll('[data-policy]').forEach(input=>updated[input.dataset.role][input.dataset.policy]=input.dataset.policy==='risk_preference'?input.value:Number(input.value));
     return updated;
 }
-function lockConfiguration(busy){configBusy=busy;for(const input of element('configPanel').querySelectorAll('button,input,select'))input.disabled=busy||configurationFrozen;element('role').disabled=busy;element('connect').disabled=busy;}
+function lockConfiguration(busy){configBusy=busy;for(const input of element('configPanel').querySelectorAll('button,input,select'))input.disabled=busy||configurationFrozen||!configuration;const credentialAllowed=configurationFrozen&&configuration&&view?.role!=='host'&&['planning','technical_pause'].includes(view?.fivepoint?.phase)&&!view?.fivepoint?.planning_active;element('saveCredential').disabled=busy||!credentialAllowed;if(configurationFrozen)element('api_key').disabled=busy||!credentialAllowed;element('role').disabled=busy;element('connect').disabled=busy||Boolean(session && view);element('queryKnowledge').disabled=busy||!configuration||configurationFrozen;}
 function prepareTest(kind){
-    if(configBusy)return;if(!session||!configuration)throw Error('请先连接红方或蓝方席位');
+    if(configBusy)return;if(configurationFrozen)throw Error('本局配置已冻结，连接测试仅在准备阶段进行');if(!session||!configuration)throw Error('请先连接红方或蓝方席位');
     const draft=structuredClone(configuration[kind]);
-    const names=kind==='model'?['base_url','model','credential_ref','temperature','max_output_tokens','timeout_seconds','output_token_parameter','reasoning_effort']:retrievalFields[kind];
+    const names=kind==='model'?['base_url','model','api_key','temperature','max_output_tokens','timeout_seconds','output_token_parameter','reasoning_effort']:retrievalFields[kind];
     for(const name of names){const input=element(kind==='model'?name:kind+'_'+name);if(!input.checkValidity()){input.reportValidity();throw Error('请检查待测试模型的字段范围');}draft[name]=input.type==='number'?(name==='temperature'&&input.value===''?null:Number(input.value)):input.value.trim();}
     if(kind==='model')draft.reasoning_effort=draft.reasoning_effort||null;
     draft.enabled=element(kind==='model'?'enabled':kind+'_enabled').checked;
@@ -293,16 +426,218 @@ function prepareTest(kind){
 }
 async function testModel(){
     const draft=testDraft;testDraft=null;element('testConfirm').close();if(!draft||configBusy)return;
+    if(configurationFrozen)throw Error('本局配置已冻结，连接测试仅在准备阶段进行');
     lockConfiguration(true);const output=element('test-'+draft.kind);output.textContent='正在发起实际连接测试，请勿重复提交…';
-    try{const result=await request('/agents/models/test',{method:'POST',body:JSON.stringify(draft)});output.textContent='✓ 测试通过 · '+result.elapsed_ms+' ms'+(result.details.dimensions?' · '+result.details.dimensions+' 维':'')+'\n'+result.notice+' 配置未保存。';}
+    try{const result=await request('/agents/models/test',{method:'POST',body:JSON.stringify(draft)});output.textContent='✓ 测试通过 · '+result.elapsed_ms+' ms'+(result.details.dimensions?' · '+result.details.dimensions+' 维':'')+'\n'+result.notice+' 如需记住本次填写，请点击“保存本方配置”。';}
     catch(error){output.textContent='测试失败：'+error.message+'；没有自动重试，配置未保存。';throw error;}
     finally{lockConfiguration(false);}
 }
-async function queryKnowledge(){if(configBusy)return;if(!session||!configuration)throw Error('请先连接本方席位');const question=element('knowledgeQuestion').value.trim();if(question.length<2)throw Error('请输入至少两个字的问题');const button=element('queryKnowledge');button.disabled=true;lockConfiguration(true);try{element('knowledgeResult').textContent='正在检索已保存配置对应的规则语料…';const result=await request('/knowledge/query',{method:'POST',body:JSON.stringify({question,knowledge_version:configuration.embedding.knowledge_version})});element('knowledgeResult').textContent=JSON.stringify(result,null,2);}catch(error){element('knowledgeResult').textContent=error.message;throw error;}finally{button.disabled=false;lockConfiguration(false);}}
-async function request(path,options={}){if(!session)throw Error('请先连接席位');const response=await fetch(apiBase+'/games/'+session.game_id+path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,...options.headers}});const body=await response.json();if(!response.ok){const error=Error((body.error?.code?body.error.code+'：':'')+(body.error?.message||'请求未完成'));error.httpStatus=response.status;error.response=body;throw error;}return body;}
-async function connect(){if(configBusy)return;lockConfiguration(true);try{session=null;view=null;updatePlaybackControl();configuration=null;configurationFrozen=false;pending=null;for(const id of ['configPanel','planningPanel','knowledgePanel','hostPanel'])element(id).hidden=true;element('checkPending').hidden=true;const response=await fetch('/api/local-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:element('role').value,map_hash:mapHash})});const body=await response.json();if(!response.ok)throw Error(body.error?.message||'本机连接失败');session=body;const host=element('role').value==='host';element('hostPanel').hidden=!host;element('configPanel').hidden=host;element('planningPanel').hidden=host;element('knowledgePanel').hidden=host;element('knowledgeResult').textContent='尚未检索。使用本方已保存配置。';element('connection').textContent=(host?'主持人':element('role').value==='red'?'红方':'蓝方')+'已连接当前对局';if(!host){const data=await request('/agents/configuration');configuration=data.configuration;renderConfiguration(data);}await refresh();feedback('席位已连接。红蓝模型独立配置，未配置时不会生成固定建议冒充模型。');}finally{lockConfiguration(false);}}
-function renderConfiguration(data){configurationFrozen=data.configuration_frozen===true;element("saveConfig").disabled=configurationFrozen;for(const [kind,names] of Object.entries(retrievalFields)){element(kind+'_enabled').checked=configuration[kind]?.enabled||false;for(const name of names)element(kind+'_'+name).value=configuration[kind]?.[name]??'';element('test-'+kind).textContent='尚未测试当前表单；测试不保存草稿。';}element('test-model').textContent='尚未测试当前表单；测试不保存草稿。';element('configTitle').textContent=(data.side==='red'?'红方':'蓝方')+'模型配置';for(const name of ['base_url','model','credential_ref','temperature','max_output_tokens','timeout_seconds'])element(name).value=configuration.model[name];element('temperature').value=configuration.model.temperature??'';element('output_token_parameter').value=configuration.model.output_token_parameter||'max_tokens';element('reasoning_effort').value=configuration.model.reasoning_effort||'';element('providerPreset').value='';element('enabled').checked=configuration.model.enabled;element('max_total_tokens').value=configuration.max_total_tokens;element('modelStatus').textContent=data.configured?'模型配置及环境变量已就绪，远端可用性将在实际请求时验证':'模型未配置，或后端进程没有读取到对应密钥环境变量';element('policies').innerHTML=Object.entries(roleNames).map(([role,title])=>`<details><summary>${title}策略与预算</summary><div class="fields"><label>风险偏好<select data-role="${role}" data-policy="risk_preference"><option value="conservative">保守</option><option value="balanced">均衡</option><option value="active">积极</option></select></label>${[['reserve_energy','保留能源'],['information_max_age_steps','信息最大年龄 / 步'],['planning_horizon_steps','规划范围 / 步'],['max_tool_calls','工具调用上限'],['max_model_calls','模型调用上限']].map(([name,label])=>`<label>${label}<input type="number" data-role="${role}" data-policy="${name}"></label>`).join('')}</div></details>`).join('');document.querySelectorAll('[data-policy]').forEach(input=>input.value=configuration[input.dataset.role][input.dataset.policy]);}
-async function saveConfiguration(){if(configurationFrozen||view?.fivepoint)throw Error('本局模型配置已冻结，不能修改。');if(configBusy)return;const updated=readConfiguration();lockConfiguration(true);try{const data=await request('/agents/configuration',{method:'POST',body:JSON.stringify(updated)});configuration=data.configuration;renderConfiguration(data);feedback('已保存本方三类模型与角色策略，另一方配置保持独立。保存不等于连接测试通过。');}finally{lockConfiguration(false);}}
+async function queryKnowledge(){if(configBusy)return;if(!session||!configuration)throw Error('请先连接本方席位');const question=element('knowledgeQuestion').value.trim();if(question.length<2)throw Error('请输入至少两个字的问题');const button=element('queryKnowledge');button.disabled=true;lockConfiguration(true);try{element('knowledgeResult').textContent='正在检索当前五点总册原文…';const result=await request('/knowledge/query',{method:'POST',body:JSON.stringify({question,knowledge_version:'qinglan-fivepoint-custom-v1.1'})});element('knowledgeResult').textContent=JSON.stringify(result,null,2);}catch(error){element('knowledgeResult').textContent=error.message;throw error;}finally{button.disabled=false;lockConfiguration(false);}}
+/**
+ * 保存单席位的对局和运行标识，令牌只在页面内存中使用。
+ * @param {string} role 席位标识。
+ * @param {object|null} [record] 写入的记录，传入空值清除记录。
+ * @returns {object|null} 当前席位可尝试恢复的记录。
+ */
+function rememberedConnection(role, record) {
+    try {
+        const storage = globalThis.localStorage;
+        const key = connectionStorageKey + role;
+        if (record === null) storage?.removeItem(key);
+        else if (record) storage?.setItem(key, JSON.stringify({game_id:record.game_id, run_id:record.run_id}));
+        const saved = JSON.parse(storage?.getItem(key) || 'null');
+        return typeof saved?.game_id === 'string' && typeof saved?.run_id === 'string' ? saved : null;
+    } catch {
+        return null;
+    }
+}
+
+function changedConnection() {
+    return Object.assign(Error('程序已重启或当前对局已更换，请重新连接当前对局'), {connectionChanged:true});
+}
+
+async function request(path, options={}) {
+    const activeSession = session;
+    if (!activeSession) throw Error('请先连接席位');
+    const runHeader = activeSession.run_id ? {'X-Qiongtu-Run':activeSession.run_id} : {};
+    const response = await fetch(apiBase+'/games/'+activeSession.game_id+path,{...options,headers:{
+        'Content-Type':'application/json',Authorization:'Bearer '+activeSession.access_token,...options.headers,...runHeader}});
+    const runId = response.headers?.get('X-Qiongtu-Run');
+    if (activeSession.run_id && activeSession.run_id !== runId) throw changedConnection();
+    const body = await response.json();
+    if (!response.ok) {
+        if (body.error?.code === 'CONNECTION_RUN_CHANGED') throw changedConnection();
+        const error = Error((body.error?.code?body.error.code+'：':'')+(body.error?.message||'请求未完成'));
+        error.httpStatus=response.status; error.response=body;
+        throw error;
+    }
+    if (runId && path === '/view' && session === activeSession && body.role === activeSession.role) {
+        activeSession.run_id = runId;
+        rememberedConnection(activeSession.role, activeSession);
+    }
+    return body;
+}
+
+function resetConnection() {
+    session = null; view = null; configuration = null; pending = null; testDraft = null;
+    clearSeatDisplay();
+}
+
+function showConnection(role, message, buttonText) {
+    element('connection').textContent = seatNames[role] + ' · ' + message;
+    element('connect').textContent = buttonText;
+}
+
+/**
+ * 接入所选席位，只读取本方配置；接入期间清除上一席位的显示。
+ * @param {object|null} saved 自动恢复时必须匹配的原运行与对局。
+ * @param {object|null} pendingReceipt 同席位续接时保留的待核对命令。
+ * @returns {Promise<void>} 完成配置与当前权威快照读取。
+ */
+async function connect(saved=null, pendingReceipt=null) {
+    if (configBusy) return;
+    const role = element('role').value;
+    resetConnection(); pending = pendingReceipt; lockConfiguration(true);
+    showConnection(role, saved ? '正在恢复连接' : '正在连接当前对局', '连接中…');
+    try {
+        if (saved) {
+            const runResponse = await fetch(apiBase+'/connection-run', {cache:'no-store'});
+            if (!runResponse.ok) throw Error('本机后端暂不可用，正在等待恢复');
+            if ((await runResponse.json()).run_id !== saved.run_id) throw changedConnection();
+        }
+        const response = await fetch('/api/local-session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({role, map_hash:mapHash, capture_layout_sha256:captureLayoutHash})});
+        const body = await response.json();
+        if (!response.ok) throw Error(body.error?.message || '本机连接失败');
+        if ((saved && body.game_id !== saved.game_id) || (body.role && body.role !== role)) throw changedConnection();
+        session = {...body, role, run_id:saved?.run_id};
+        await refresh();
+        if (pending) element('checkPending').hidden = false;
+    } catch (error) {
+        if (error.connectionChanged) {
+            rememberedConnection(role, null);
+            resetConnection();
+            showConnection(role, '请重新连接当前对局', '连接当前对局');
+        } else if (saved) {
+            showConnection(role, '暂时断开，正在自动恢复', '连接当前对局');
+        } else {
+            showConnection(role, '暂未成功读取对局', '连接当前对局');
+        }
+        throw error;
+    } finally { lockConfiguration(false); if (view) renderAgentStatuses(view); }
+}
+
+/** 保持当前角色的连接，凭据到期时只恢复同一次运行中的原席位。 */
+async function syncConnection() {
+    if (configBusy) return;
+    if (!session) {
+        const saved = rememberedConnection(element('role').value);
+        if (saved) await connect(saved, pending);
+        return;
+    }
+    const activeSession = session;
+    try {
+        await refresh();
+    } catch (error) {
+        if (session !== activeSession) return;
+        const role = activeSession.role;
+        if (error.connectionChanged) {
+            rememberedConnection(role, null);
+            resetConnection();
+            showConnection(role, '程序已重启，请重新连接', '连接当前对局');
+        } else if ([401,403].includes(error.httpStatus) && activeSession.run_id) {
+            await connect(activeSession, pending);
+            return;
+        } else if (!error.httpStatus || error.httpStatus >= 500) {
+            showConnection(role, '暂时断开，正在自动恢复', '已连接当前对局');
+        }
+        throw error;
+    }
+}
+/**
+ * 恢复本方已保存的模型和策略，密钥输入用占位提示表示保存状态。
+ * @param {object} data 本方配置及密钥保存状态。
+ * @returns {void}
+ */
+function renderConfiguration(data) {
+    configurationFrozen = data.configuration_frozen === true;
+    frozenConfigurationLoaded = configurationFrozen;
+    element('saveConfig').disabled = configurationFrozen;
+    element('saveConfig').hidden = configurationFrozen;
+    element('saveCredential').hidden = !configurationFrozen;
+    element('credentialNotice').hidden = !configurationFrozen;
+    for (const [kind,names] of Object.entries(retrievalFields)) {
+        element(kind+'_enabled').checked = configuration[kind]?.enabled || false;
+        for (const name of names) element(kind+'_'+name).value = configuration[kind]?.[name] ?? '';
+    }
+    element('configTitle').textContent = (data.side === 'red' ? '红方' : '蓝方') + '模型配置';
+    for (const name of ['base_url','model','temperature','max_output_tokens','timeout_seconds'])
+        element(name).value = configuration.model[name] ?? '';
+    element('temperature').value = configuration.model.temperature ?? '';
+    element('output_token_parameter').value = configuration.model.output_token_parameter || 'max_tokens';
+    element('reasoning_effort').value = configuration.model.reasoning_effort || '';
+    const local = showOllamaFields();
+    element('providerPreset').value = local ? 'ollama' : '';
+    if (local) loadOllamaModels();
+    element('enabled').checked = configuration.model.enabled;
+    element('max_total_tokens').value = configuration.max_total_tokens;
+    for (const kind of Object.keys(modelKinds)) {
+        const input = element(kind === 'model' ? 'api_key' : kind+'_api_key');
+        const saved = data.credentials_ready?.[kind] === true;
+        input.value = '';
+        input.placeholder = saved ? '•••••••• 已保存，留空继续使用' : '请输入 API 密钥';
+        element('test-'+kind).textContent = saved
+            ? '已保存密钥，刷新后可直接测试。填写新密钥可替换。'
+            : '尚未测试。填写后请点击“保存本方配置”，刷新时自动恢复。';
+        if (configurationFrozen && kind === 'model') element('test-'+kind).textContent = saved
+            ? '本方密钥已保存。模型参数保持冻结，由主持人启动同轮双方规划。'
+            : '本方尚未保存 API 密钥。可在上方输入后点击“仅保存本方 API 密钥”。';
+    }
+    if (local) element('test-model').textContent = '本机 Ollama 无需密钥。';
+    element('modelStatus').textContent = local ? '已恢复本方本地模型配置。' : data.configured
+        ? '已恢复本方保存的模型配置和密钥，可直接使用。'
+        : '已恢复本方配置，请核对模型启用状态、接口和密钥。';
+    element('policies').innerHTML = Object.entries(roleNames).map(([role,title])=>`<details><summary>${title}策略与预算</summary><div class="fields"><label>风险偏好<select data-role="${role}" data-policy="risk_preference"><option value="conservative">保守</option><option value="balanced">均衡</option><option value="active">积极</option></select></label>${[['reserve_energy','保留能源'],['information_max_age_steps','信息最大年龄 / 步'],['planning_horizon_steps','规划范围 / 步'],['max_tool_calls','工具调用上限'],['max_model_calls','模型调用上限']].map(([name,label])=>`<label>${label}<input type="number" data-role="${role}" data-policy="${name}"></label>`).join('')}</div></details>`).join('');
+    document.querySelectorAll('[data-policy]').forEach(input=>input.value=configuration[input.dataset.role][input.dataset.policy]);
+}
+
+/**
+ * 持久化本方配置并恢复脱敏视图，后端保留留空的已有密钥。
+ * @returns {Promise<void>} 完成本方配置保存。
+ */
+async function saveConfiguration() {
+    if (configurationFrozen || view?.fivepoint) throw Error('本局模型配置已冻结，不能修改。');
+    if (configBusy) return;
+    const updated = readConfiguration();
+    lockConfiguration(true);
+    try {
+        const data = await request('/agents/configuration', {method:'POST',body:JSON.stringify(updated)});
+        configuration = data.configuration;
+        renderConfiguration(data);
+        feedback('本方配置已保存到本机，刷新页面后接入本方席位即可恢复，密钥可直接复用。');
+    } finally { lockConfiguration(false); }
+}
+
+/**
+ * 在空闲规划边界单独保存本方密钥，不提交或修改已冻结的模型参数。
+ * @returns {Promise<void>} 完成本方私有密钥保存，保持本轮规划尚未启动。
+ */
+async function saveCredential() {
+    if (configBusy) return;
+    if (!configurationFrozen || !session || !configuration || view?.role === 'host') throw Error('请接入已冻结对局的本方席位补充密钥');
+    const apiKey = element('api_key').value.trim();
+    if (!apiKey) throw Error('请填写本方 API 密钥');
+    const activeSession = session;
+    lockConfiguration(true);
+    try {
+        const data = await request('/agents/credentials', {method:'POST',body:JSON.stringify({kind:'model',api_key:apiKey})});
+        if (session !== activeSession) return;
+        configuration = data.configuration;
+        renderConfiguration(data);
+        feedback('本方 API 密钥已保存，开局冻结参数保持不变；请由主持人启动双方共同规划。');
+    } finally {
+        if (session === activeSession) lockConfiguration(false);
+    }
+}
 
 async function command(kind, payload={}, basis=null) {
     if (pending) throw Error('原请求结果尚未核对，请先点击核对按钮');
@@ -310,6 +645,7 @@ async function command(kind, payload={}, basis=null) {
     if (!session || !basis) throw Error('请先连接当前对局');
     pending = {kind:'command', key:crypto.randomUUID(), body:{context:basis.context, command_type:kind, payload}};
     element('checkPending').hidden = false;
+    renderPlanning(view);
     return sendPending();
 }
 /** 保留原请求依据核对不确定结果，切换席位后丢弃晚到响应。 */
@@ -317,7 +653,7 @@ async function sendPending() {
     const current = pending, activeSession = session;
     if (!current) return;
     try {
-        const path = current.kind === 'fivepoint-run' ? '/fivepoint/planning' : current.kind === 'run' ? '/agents/runs' : '/commands';
+        const path = current.kind === 'fivepoint-run' ? '/fivepoint/planning' : '/commands';
         const result = await request(path, {method:'POST', headers:{'Idempotency-Key':current.key}, body:JSON.stringify(current.body)});
         if (session !== activeSession) return;
         pending = null; element('checkPending').hidden = true;
@@ -331,13 +667,14 @@ async function sendPending() {
         }
         feedback(error.message + (pending ? '；结果不确定，请核对原请求。' : ''), true);
         throw error;
+    } finally {
+        if (session === activeSession) renderPlanning(view);
     }
 }
 /** 共同规划回执不确定时先核对快照，已经变化则不再次发起模型请求。 */
 async function checkPending() {
     const current = pending, activeSession = session;
     if (!current) return;
-    if (current.kind === 'run') return sendPending();
     if (current.kind === 'fivepoint-run') {
         const latest = await request('/view');
         if (session !== activeSession || pending !== current) return;
@@ -354,6 +691,10 @@ async function checkPending() {
             + '&request_key=' + encodeURIComponent(current.key));
         if (session !== activeSession || pending !== current) return;
         pending = null; element('checkPending').hidden = true;
+        if (current.body.command_type === 'enable_fivepoint') {
+            freezeFeedback = {message:result.status === 'succeeded' ? '原冻结请求已成功，请查看当前对局状态。'
+                : '冻结失败：' + (result.error?.message || '服务端已拒绝请求'), error:result.status !== 'succeeded'};
+        }
         feedback(result.status === 'succeeded' ? '原命令已成功。' : result.error?.message || '原命令已拒绝。', result.status !== 'succeeded');
         await refresh();
     } catch (error) {
@@ -364,14 +705,7 @@ async function checkPending() {
 }
 /** 主持人从当前共同边界启动双方计算；工作台不虚构沙盘观看进度。 */
 async function plan() {
-    if (!view?.fivepoint) {
-        if (pending) throw Error('请先核对原请求');
-        await refresh();
-        if (view?.fivepoint) return plan();
-        pending={kind:'run',key:crypto.randomUUID(),body:{context:view.context,reason:element('reason').value.trim()}};
-        element('checkPending').hidden=false;
-        return sendPending();
-    }
+    if (!view?.fivepoint) throw Error('当前对局未冻结五点规则，不能启动共同规划');
     if (pending) throw Error('请先核对原请求');
     await refresh();
     const core = view?.fivepoint;
@@ -381,6 +715,7 @@ async function plan() {
     if (core.second > 120) throw Error('请返回沙盘消费播放缓存后，从沙盘启动本轮共同规划');
     pending = {kind:'fivepoint-run', key:crypto.randomUUID(), body:{context:view.context, played_second:0}};
     element('checkPending').hidden = false;
+    renderPlanning(view);
     return sendPending();
 }
 /** 采用或驳回本方已经展示的候选，不刷新成另一轮候选后静默采用。 */
@@ -393,116 +728,532 @@ async function reviewCandidate(decision) {
     if (decision === 'adopt' && !Array.isArray(core.planning_candidate)) throw Error('本轮没有本方模型候选');
     return command('submit_fivepoint_plan', {expected_step:core.step, decision, use_candidate:decision === 'adopt'}, basis);
 }
-function updatePlaybackControl(){const button=element('togglePlayback');const running=view?.clock.phase==='running';button.textContent=running?'暂停':'继续播放';button.disabled=!session||element('role').value!=='host'||!view||(running?false:!view.capabilities?.can_advance);element('refresh').disabled=!session;}
-async function togglePlayback(){if(!session||element('role').value!=='host')throw Error('请先连接主持人席位');await refresh();if(element('togglePlayback').disabled)throw Error('当前阶段不可播放，请先完成准备或方案确认');return command(view.clock.phase==='running'?'pause':'continue');}
-async function refresh(){if(!session||refreshing)return;refreshing=true;try{const activeSession=session;const current=await request('/view');if(session!==activeSession)return;view=current;updatePlaybackControl();element('fivepointPlanning').hidden=!view.fivepoint;element('retryPlanning').hidden=!view.fivepoint;if(view.fivepoint?.rule_version===fivepointVersion){renderPlanning(view);renderFivepoint(view);lockConfiguration(configBusy);return;}if(!view.coordination&&!view.manual_battle&&view.clock.phase==='preparing')renderPlanning(view);else{element('controlMode').hidden=true;element('plan').hidden=false;element('ready').hidden=false;element('plan').disabled=false;}element('phase').textContent=statusNames[view.clock.phase]||view.clock.phase;element('step').textContent=view.clock.simulation_step;element('redScore').textContent=text(view.scores?.red);element('blueScore').textContent=text(view.scores?.blue);element('ruleStatus').textContent=view.coordination?'协同测试 v1':'原有演示';element('points').innerHTML=(view.coordination?.points||[]).map(point=>`<tr><td>${escaped(point.name)}</td><td>${point.owner==='red'?'红方':point.owner==='blue'?'蓝方':'中立'}</td><td>${escaped(statusNames[point.status]||point.status)}</td><td>${point.progress_steps}</td><td>${escaped(statusNames[point.navigation_status]||point.navigation_status)}</td></tr>`).join('');const ownPlan=view.coordination?.plans?.[element('role').value];element('tasks').innerHTML=(ownPlan?.tasks||[]).map(task=>`<tr><td>${escaped(task.task_id)}<br>${escaped(task.unit_id)}</td><td>${escaped(actionNames[task.action])}</td><td>${escaped(task.depends_on.join('、')||'无')}</td><td>${escaped(statusNames[task.status]||task.status)}<br>${escaped(task.blocked_reason||'')}</td></tr>`).join('');element('limitations').textContent=JSON.stringify({rules:view.coordination?.rules,limitations:view.coordination?.limitations},null,2);element('result').textContent=view.clock.phase==='finished'?'对局结束：'+(view.scores?.winner==='red'?'红方获胜':view.scores?.winner==='blue'?'蓝方获胜':'平局')+'；原因 '+text(view.scores?.reason):'任务按仿真步执行，等待人工或暂停期间不计时、不计分。';if(element('role').value!=='host'){const runs=await request('/agents/runs');renderRuns(runs.items);}else{element('roles').innerHTML='';element('runs').textContent='主持人不读取红蓝私有建议，请在各自席位查看。';}}finally{refreshing=false;}}
-function renderRuns(items){const openDetails=new Set(Array.from(element('runs').querySelectorAll('details[data-detail-key][open]'),detail=>detail.dataset.detailKey));element('roles').innerHTML=Object.entries(roleNames).map(([role,title])=>{const latest=items.find(item=>item.role===role);return `<article class="role"><h3>${title}</h3><span class="badge">${escaped(statusNames[latest?.status]||'尚未运行')}</span><p class="muted">${escaped(latest?.error?.message||latest?.output?.output?.summary||'等待本方规划')}</p></article>`;}).join('');element('runs').innerHTML=items.filter(item=>item.role==='commander').slice(0,8).map(run=>`<details ${run.status==='waiting_human'?'open':''}><summary>${escaped(statusNames[run.status]||run.status)} · ${escaped(run.output?.output?.summary||'四角色协同分析')}</summary><p class="muted">${escaped(run.run_id)}</p>${run.knowledge?.retrieval?`<details data-detail-key="${escaped(run.run_id)}-evidence"><summary>本次规则检索证据 · ${escaped(run.knowledge.retrieval.knowledge_version)}</summary><pre>${escaped(JSON.stringify(run.knowledge.retrieval,null,2))}</pre></details>`:''}${run.error?`<p class="danger">${escaped(run.error.message)}</p>`:''}<div class="actions">${run.status==='waiting_human'?`<button data-review="approve" data-run="${run.run_id}" class="primary">批准采用</button><button data-review="reject" data-run="${run.run_id}">驳回</button>`:''}${['queued','running','waiting_human','failed'].includes(run.status)?`<button data-cancel="${run.run_id}">取消分析</button>`:''}${['failed','running','queued'].includes(run.status)?`<button data-resume="${run.run_id}">恢复检查点</button>`:''}</div><details data-detail-key="${escaped(run.run_id)}-raw"><summary>技术详情 · 原始方案与阶段数据</summary><pre>${escaped(JSON.stringify(run.output||run.stages,null,2))}</pre></details></details>`).join('')||'尚无本方分析。';element('runs').querySelectorAll('details[data-detail-key]').forEach(detail=>detail.open=openDetails.has(detail.dataset.detailKey));}
+/**
+ * 从同一个快照刷新席位权限与内容，切换席位后的晚到响应不回填页面。
+ * @returns {Promise<void>} 完成当前席位的页面刷新。
+ */
+async function refresh() {
+    if (!session || refreshing === session) return;
+    const activeSession = session;
+    refreshing = activeSession;
+    try {
+        const current = await request('/view');
+        if (session !== activeSession) return;
+        if (current.role !== activeSession.role) throw changedConnection();
+        if (current.role === 'host' && canPrepare(current) && current.ruleset?.map_release_status && !publishingMap) {
+            const reportKey = `${session.game_id}:${current.ruleset.map_release_status}:${current.ruleset.map_hash || ''}`;
+            if (mapReportKey !== reportKey) {
+                const report = await request('/fivepoint/map-release');
+                if (session !== activeSession) return;
+                renderMapReport(report);
+                mapReportKey = reportKey;
+            }
+        }
+        const frozen = current.fivepoint?.rule_version === fivepointVersion;
+        if (current.role !== 'host' && (!configuration || (frozen
+            && (!frozenConfigurationLoaded || frozenConfigurationBranch !== current.context.branch_id)))) {
+            if (frozen) { configurationFrozen = true; lockConfiguration(configBusy); }
+            const data = await request('/agents/configuration');
+            if (session !== activeSession) return;
+            if (frozen && !data.configuration_frozen) throw Error('开局配置状态正在变化，请刷新后核对冻结配置');
+            configuration = data.configuration; renderConfiguration(data);
+            frozenConfigurationBranch = frozen ? current.context.branch_id : null;
+        }
+        view = current;
+        element('refresh').disabled = false;
+        showConnection(current.role, '已连接当前对局', '已连接当前对局');
+        renderPlanning(current);
+        if (current.fivepoint?.rule_version === fivepointVersion) renderFivepoint(current);
+        else renderPreparation(current);
+        renderAgentStatuses(current);
+        lockConfiguration(configBusy);
+    } catch (error) {
+        if (session === activeSession) throw error;
+    } finally { if (refreshing === activeSession) refreshing = null; }
+}
+
+/**
+ * 用当前席位的快照更新规则卡片，区分准备参数和已冻结的结算节奏。
+ * @param {object|null} current 当前席位的服务端投影。
+ * @returns {void}
+ */
+function renderRuleCard(current) {
+    const core = current?.fivepoint?.rule_version === fivepointVersion ? current.fivepoint : null;
+    const preparation = canPrepare(current) ? current.ruleset : null;
+    const configuredInterval = core?.settlement_seconds ?? preparation?.step_seconds;
+    const changeStep = core?.settlement_origin_step;
+    const beforeSwitch = configuredInterval === 10 && changeStep > 0 && core.step < changeStep;
+    const interval = beforeSwitch ? 5 : configuredInterval;
+    const showSwitch = core != null && configuredInterval === 10 && changeStep > 0;
+    const duration = preparation?.duration_seconds ?? 3600;
+    const pointCount = core?.points?.length ?? preparation?.point_count ?? 5;
+    element('ruleCardTitle').textContent = core ? '本局规则基线' : '五点对局规则';
+    element('ruleCardPoints').textContent = `${pointCount} 个`;
+    element('ruleCardDuration').textContent = duration % 60 === 0 ? `${duration / 60} 分钟` : `${duration} 仿真秒`;
+    element('ruleCardSettlement').textContent = interval > 0 ? `每 ${interval} 仿真秒${preparation ? '（待冻结）' : ''}`
+        : current ? '—' : '待连接';
+    element('ruleCardModeRow').hidden = !core;
+    element('ruleCardMode').textContent = core?.control_mode === 'auto' ? 'AI 自动' : core?.persistent_tasks ? '人工持续任务' : '人工确认';
+    element('ruleCardPlanningRow').hidden = core != null && core.control_mode !== 'auto';
+    element('ruleCardBudgetRow').hidden = element('ruleCardPlanningRow').hidden;
+    element('ruleCardPlanning').textContent = `每 ${preparation?.plan_seconds ?? 60} 仿真秒`;
+    element('ruleCardClockNote').hidden = !showSwitch;
+    element('ruleCardClockNote').textContent = showSwitch
+        ? `本局从第 ${changeStep * 5} 仿真秒起改为每 10 秒结算，此前每 5 秒结算。` : '';
+}
+
+/**
+ * 准备局只显示实际就绪状态，其他规则局不提供五点操作。
+ * @param {object} current 当前席位的服务端投影。
+ * @returns {void}
+ */
+function renderPreparation(current) {
+    const preparing = canPrepare(current);
+    renderRuleCard(current);
+    element('phase').textContent = preparing ? '开局准备' : '规则不兼容';
+    element('step').textContent = preparing ? '尚未开始' : '—';
+    element('redScore').textContent = '—'; element('blueScore').textContent = '—';
+    element('ruleStatus').textContent = preparing ? '待冻结五点规则' : '其他规则对局';
+    element('scorePanel').hidden = true;
+    element('finalPanel').hidden = true; element('finalScores').innerHTML = '';
+    element('ownScores').innerHTML = ''; element('ownResources').textContent = '';
+    element('points').innerHTML = ''; element('tasks').innerHTML = '';
+    element('runs').textContent = preparing ? '尚未生成五点候选。先核对编制、部署与模型，双方确认后由主持人冻结本局。' : '当前对局不适用五点总册。请返回沙盘核对规则；旧局与历史记录保留。';
+    element('analysisTitle').textContent = '本轮本方候选方案';
+    element('pointsCaption').textContent = '等待本局冻结的五个控制点';
+    element('limitations').textContent = JSON.stringify({rule_version:current.fivepoint?.rule_version || null, preparing, ready:current.clock?.ready}, null, 2);
+    element('result').textContent = preparing ? '准备期间不结算、不计分。正式地图须通过服务端发布校验后才可冻结开局。' : '旧三点协同、手动战斗及演示对局不能作为五点总册整局证据。';
+    feedback(element('planningSummary').textContent, !preparing);
+}
 async function safely(action){try{await action();}catch(error){feedback(error.message,true);}}
-element('providerPreset').onchange=()=>{const provider=element('providerPreset').value;if(!provider)return;const kimi=provider==='kimi';element('base_url').value=kimi?'https://api.moonshot.cn/v1':'https://api.deepseek.com';element('model').value=kimi?'kimi-k3.1-pro':'deepseek-flash';element('credential_ref').value=kimi?'MOONSHOT_API_KEY':'DEEPSEEK_API_KEY';element('temperature').value='';element('output_token_parameter').value=kimi?'max_completion_tokens':'max_tokens';element('reasoning_effort').value='low';feedback('已填写官方接口示例，请核对模型权限和预算，再启用并保存本方配置。');};
-element('connect').onclick=()=>safely(connect);element('refresh').onclick=()=>safely(refresh);element('togglePlayback').onclick=()=>safely(togglePlayback);element('saveConfig').onclick=()=>safely(saveConfiguration);element('plan').onclick=()=>safely(plan);element('checkPending').onclick=()=>safely(checkPending);element('ready').onclick=()=>safely(()=>command('set_ready',{ready:true}));element('enableRules').onclick=()=>safely(()=>command(view?.coordination?'enable_coordination':'enable_fivepoint',view?.coordination?{}:{control_mode:element('controlMode').value}));document.querySelectorAll('[data-command]').forEach(button=>button.onclick=()=>safely(()=>command(button.dataset.command)));
-element('runs').onclick=event=>{const button=event.target.closest('button');if(!button)return;safely(async()=>{if(button.dataset.review)await command('review_agent_plan',{run_id:button.dataset.run,decision:button.dataset.review});else if(button.dataset.cancel)await request('/agents/runs/'+button.dataset.cancel+'/cancel',{method:'POST'});else if(button.dataset.resume)await request('/agents/runs/'+button.dataset.resume+'/resume',{method:'POST'});await refresh();});};
+element('providerPreset').onchange = () => {
+    const provider = element('providerPreset').value;
+    if (!provider) return;
+    const local = provider === 'ollama';
+    const kimi = provider === 'kimi';
+    const previousBase = element('base_url').value;
+    element('base_url').value = local ? ollamaBase : kimi ? 'https://api.moonshot.cn/v1' : 'https://api.deepseek.com';
+    if (!local || previousBase !== ollamaBase) element('model').value = local ? '' : kimi ? 'kimi-k3.1-pro' : 'deepseek-flash';
+    element('api_key').value = '';
+    element('temperature').value = '';
+    element('output_token_parameter').value = kimi ? 'max_completion_tokens' : 'max_tokens';
+    element('reasoning_effort').value = local ? '' : 'low';
+    showOllamaFields();
+    if (local) {
+        element('enabled').checked = true;
+        element('test-model').textContent = '请选择本地模型后测试连接。';
+        return loadOllamaModels();
+    }
+    element('test-model').textContent = '请填写该服务的 API 密钥后测试连接。';
+    feedback('已填写官方接口示例，请直接输入 API 密钥，保存后测试连接。');
+};
+element('refreshOllama').onclick = loadOllamaModels;
+element('ollamaModels').onchange = () => { if (element('ollamaModels').value) element('model').value = element('ollamaModels').value; };
+element('base_url').oninput = () => { if (showOllamaFields()) loadOllamaModels(); };
+element('connect').onclick=()=>safely(connect);element('refresh').onclick=()=>safely(syncConnection);element('saveConfig').onclick=()=>safely(saveConfiguration);element('plan').onclick=()=>safely(plan);element('checkPending').onclick=()=>safely(checkPending);element('ready').onclick=()=>safely(confirmPreparation);element('enableRules').onclick=()=>safely(freezeGame);element('publishMap').onclick=()=>safely(publishMap);
+element('saveCredential').onclick=()=>safely(saveCredential);
+
 document.querySelectorAll('[data-test-model]').forEach(button=>button.onclick=()=>safely(()=>prepareTest(button.dataset.testModel)));
 element('cancelModelTest').onclick=()=>{testDraft=null;element('testConfirm').close();};
 element('confirmModelTest').onclick=()=>safely(testModel);
 element('queryKnowledge').onclick=()=>safely(queryKnowledge);
 element('configPanel').addEventListener('input',()=>{for(const kind of Object.keys(modelKinds))element('test-'+kind).textContent='表单已更改；需重新测试。测试不会保存草稿。';});
-element('role').onchange=()=>{session=null;view=null;pending=null;configurationFrozen=false;clearSeatDisplay();updatePlaybackControl();element('hostPanel').hidden=true;configuration=null;element('configPanel').hidden=true;element('planningPanel').hidden=true;element('knowledgePanel').hidden=true;element('knowledgeResult').textContent='尚未检索。';element('runs').textContent='请重新连接本方席位';element('roles').innerHTML='';feedback('席位已切换，请重新连接以取得本方权限。');};
+function selectSeat(role) {
+    try { globalThis.sessionStorage?.setItem(connectionStorageKey+'selected-role', role); } catch {}
+    resetConnection();
+}
+
+element('role').onchange=()=>{
+    const role = element('role').value;
+    selectSeat(role);
+    if (rememberedConnection(role)) return safely(syncConnection);
+    feedback('席位已切换，首次使用此席位请连接当前对局。');
+};
 const fivepointVersion='qinglan-fivepoint-custom-v1.1';
 const phaseNames={planning:'等待共同方案',technical_pause:'技术暂停',paused:'本轮已共同处理',running:'运行',finished:'结束',aborted:'技术中止'};
-/** 根据实际规则及席位显示准备、共同规划和本方确认，旧对局只保留只读记录。 */
+/**
+ * 判断当前快照是否为尚未冻结、未采用其他规则的空间准备局。
+ * @param {object|null} current 当前服务端快照。
+ * @returns {boolean} 是否可进行五点开局准备。
+ */
+function canPrepare(current) {
+    return Boolean(current && current.ruleset?.rule_version === fivepointVersion && current.spatial_test === true
+        && !current.fivepoint && !current.coordination && !current.manual_battle
+        && !current.unit_interactions && current.clock?.phase === 'preparing');
+}
+
+/**
+ * 双方分别确认自己的初始配置，禁止用旧规则席位触发开局。
+ * @returns {Promise<void>} 本方准备命令的处理结果。
+ */
+async function confirmPreparation() {
+    await refresh();
+    if (!canPrepare(view) || !['red','blue'].includes(view?.role) || !view.capabilities?.can_set_ready
+        || view.clock?.ready?.[view.role]) throw Error('当前不可确认本方初始配置');
+    return command('set_ready', {ready:true}, view);
+}
+
+/**
+ * 主持人在双方就绪后请求冻结，地图与编制仍由后端校验。
+ * @returns {Promise<void>} 冻结命令的处理结果。
+ */
+async function freezeGame() {
+    if (freezing || publishingMap) return;
+    const activeSession = session;
+    freezing = true;
+    freezeFeedback = {message:'正在核对双方确认状态并提交冻结请求…', error:false};
+    renderPlanning(view);
+    try {
+        await refresh();
+        if (session !== activeSession) return;
+        if (!canPrepare(view) || view.role !== 'host' || !view.clock?.ready?.red || !view.clock?.ready?.blue)
+            throw Error('须由主持人在红蓝双方分别确认初始配置后冻结');
+        if (view.ruleset?.map_ready === false) {
+            await publishMap();
+            if (session !== activeSession) return;
+        }
+        const controlMode = element('controlMode').value;
+        await command('enable_fivepoint', {control_mode:controlMode, persistent_tasks:controlMode === 'manual'}, view);
+        if (session !== activeSession) return;
+        freezeFeedback = {message:controlMode === 'manual' ? '已冻结为单单位持续任务。' : '已冻结并进入双方共同规划阶段。', error:false};
+    } catch (error) {
+        if (session !== activeSession) return;
+        const mapUnavailable = error.response?.error?.code === 'FIVEPOINT_MAP_NOT_RELEASED';
+        freezeFeedback = {message:mapUnavailable
+            ? '冻结失败（FIVEPOINT_MAP_NOT_RELEASED）：' + error.message
+            : error.message + (pending ? '；冻结结果待核对，请点击上方“核对原请求结果”。' : ''), error:true};
+        throw error;
+    } finally {
+        if (session === activeSession) {
+            freezing = false;
+            renderPlanning(view);
+        }
+    }
+}
+
+/**
+ * 主持人请求真实地图发布验收，通过后才能继续冻结，不改变玩家的部署。
+ * @returns {Promise<object|undefined>} 当前地图的完整发布报告。
+ */
+async function publishMap() {
+    if (publishingMap) return;
+    if (!canPrepare(view) || view.role !== 'host') throw Error('请由准备阶段的主持人发布地图');
+    const activeSession = session;
+    publishingMap = true;
+    freezeFeedback = {message:'正在校验真实地表、桥头、五点通路和公平性，请等待发布结果…', error:false};
+    renderPlanning(view);
+    try {
+        let report;
+        try {
+            report = await request('/fivepoint/map-release', {method:'POST'});
+        } catch (error) {
+            if (!Array.isArray(error.response?.checks)) throw error;
+            report = error.response;
+        }
+        if (session !== activeSession) return;
+        renderMapReport(report);
+        if (!report.release_ready) {
+            const error = Error('地图发布校验未通过：' + (report.blockers || []).join('；'));
+            error.response = {error:{code:'FIVEPOINT_MAP_NOT_RELEASED'}};
+            throw error;
+        }
+        freezeFeedback = {message:'地图发布校验通过，可以冻结双方初始配置。', error:false};
+        await refresh();
+        return report;
+    } catch (error) {
+        if (session === activeSession) freezeFeedback = {message:error.message, error:true};
+        throw error;
+    } finally {
+        if (session === activeSession) {
+            publishingMap = false;
+            renderPlanning(view);
+        }
+    }
+}
+
+/**
+ * 展示服务端实际地图验收报告，刷新页面后可从只读接口恢复明细。
+ * @param {object} report 当前地图的发布检查报告。
+ * @returns {void}
+ */
+function renderMapReport(report) {
+    const checks = Array.isArray(report.checks) ? report.checks : [];
+    element('mapReleaseDetails').hidden = !checks.length;
+    const reasonNames = {SUPPORT_AMBIGUOUS:'重叠支撑面高度冲突', SURFACE_DISCONTINUITY:'支撑面高度断层',
+        SUPPORT_GAP:'完整占地缺少支撑', STATIC_OBSTACLE:'静态实体阻挡', STATIC_WALL:'墙体阻挡',
+        SLOPE_BLOCKED:'局部坡度超限', TERRAIN_BLOCKED:'地表不允许该兵种通行', OUTSIDE_MAP:'完整占地越出地图',
+        OUTSIDE_CORRIDOR:'越出批准走廊', CAMP_OBSTACLE:'兵营实体阻挡'};
+    element('mapReleaseChecks').textContent = checks.map(check => {
+        const failures = (check.failures || []).map(failure => `${failure.edge_id}：${reasonNames[failure.code] || failure.code || '未通过'}${failure.xy ? '，位置 ' + failure.xy.map(value => Number(value).toFixed(3)).join(' / ') : ''}`);
+        const times = check.red_seconds != null || check.blue_seconds != null
+            ? `；红方 ${check.red_seconds == null ? '无合法路线' : Number(check.red_seconds).toFixed(2) + '秒'}，蓝方 ${check.blue_seconds == null ? '无合法路线' : Number(check.blue_seconds).toFixed(2) + '秒'}` : '';
+        return `${check.passed ? '通过' : '未通过'} · ${check.message}${times}${failures.length ? '\n' + failures.join('\n') : check.invalid_edges?.length ? '：' + check.invalid_edges.join('、') : ''}`;
+    }).join('\n');
+}
+
+/**
+ * 根据规则、阶段与席位显示公共规划及本方确认入口。
+ * @param {object|null} current 当前服务端快照。
+ * @returns {void}
+ */
 function renderPlanning(current) {
     const core = current?.fivepoint;
     const formal = core?.rule_version === fivepointVersion;
     const host = current?.role === 'host';
-    const incompatible = Boolean(current?.coordination) || Boolean(core && !formal);
-    const preparing = Boolean(current && !core && !current.manual_battle && !incompatible && current.clock?.phase === 'preparing');
-    const reviewable = formal && !host && core.control_mode === 'manual' && core.phase === 'planning'
+    const preparing = canPrepare(current);
+    const incompatible = current && !formal && !preparing;
+    const unitTasks = formal && core.persistent_tasks === true;
+    element('candidatePanel').hidden = unitTasks;
+    element('agentStatusPanel').hidden = unitTasks;
+    element('planningRules').hidden = unitTasks;
+    element('unitTaskLink').hidden = !unitTasks || host || ['finished','aborted'].includes(core.phase);
+    const reviewable = formal && !unitTasks && !host && core.control_mode === 'manual' && core.phase === 'planning'
         && !core.planning_active && (core.waiting_sides || []).includes(current.role)
-        && current.capabilities?.can_submit_fivepoint_plan === true;
-    element('planningPanel').hidden = !current;
-    element('planningTitle').textContent = formal ? '本轮共同规划' : '初始配置与规则核对';
-    element('planningMode').textContent = formal ? (core.control_mode === 'auto' ? 'AI自动 · 开局已冻结' : '人工确认 · 开局已冻结') : '尚未冻结五点规则';
-    element('plan').hidden = !formal || !host;
-    element('plan').disabled = !formal || !host || core.phase !== 'planning' || core.planning_active
-        || core.planning_completed || core.step % 12 !== 0 || core.second > 120;
+        && current.capabilities?.can_submit_fivepoint_plan === true && !pending;
+    element('planningPanel').hidden = false;
+    element('hostPanel').hidden = !current || !host;
+    element('configPanel').hidden = !configuration || host;
+    element('knowledgePanel').hidden = !configuration || formal || host;
+    element('executionTasks').hidden = host;
+    element('planningTitle').textContent = unitTasks ? '单单位持续任务' : formal ? '本轮共同规划' : preparing ? '初始配置与开局确认' : '接入与规则核对';
+    element('planningMode').textContent = formal ? (core.control_mode === 'auto' ? 'AI自动 · 开局已冻结' : unitTasks ? '人工 · 开局已冻结' : '历史对局 · 双方确认') : preparing ? '准备阶段' : '等待五点对局';
+    element('plan').hidden = !formal || unitTasks || !host;
+    element('plan').disabled = !formal || unitTasks || !host || core.phase !== 'planning' || core.planning_active
+        || core.planning_completed || core.step % 12 !== 0 || core.second > 120 || Boolean(pending);
     element('ready').hidden = !preparing || host;
-    element('ready').disabled = !preparing || host || current.capabilities?.can_set_ready !== true || Boolean(current.clock?.ready?.[current.role]);
+    element('ready').disabled = !preparing || host || current.capabilities?.can_set_ready !== true || Boolean(current.clock?.ready?.[current.role]) || Boolean(pending);
     element('ready').textContent = current?.clock?.ready?.[current?.role] ? '本方初始配置已确认' : '确认本方初始配置';
-    element('decisionActions').hidden = !formal || host || core.control_mode !== 'manual';
+    element('decisionActions').hidden = !formal || unitTasks || host || core.control_mode !== 'manual' || core.phase !== 'planning';
     element('adoptCandidate').disabled = !reviewable || !Array.isArray(core?.planning_candidate);
     element('rejectCandidate').disabled = !reviewable;
-    element('enableRules').disabled = !preparing || !host || !current.clock?.ready?.red || !current.clock?.ready?.blue;
-    element('retryPlanning').disabled = !formal || !host || core.phase !== 'technical_pause';
+    element('enableRules').hidden = !preparing;
+    element('enableRules').disabled = !preparing || !host || !current.clock?.ready?.red || !current.clock?.ready?.blue || Boolean(pending) || freezing || publishingMap;
+    element('publishMap').hidden = !preparing;
+    element('publishMap').disabled = !preparing || !host || freezing || publishingMap || Boolean(pending);
+    element('publishMap').textContent = publishingMap ? '正在校验地图…' : '校验并发布地图';
+    element('enableRules').textContent = freezing ? '正在核对并冻结…' : '冻结并启用五点规则';
+    element('retryPlanning').hidden = !formal || unitTasks || core.phase !== 'technical_pause';
+    element('retryPlanning').disabled = !formal || !host || core.phase !== 'technical_pause' || Boolean(pending);
+    element('controlModeField').hidden = !preparing;
     element('controlMode').disabled = !preparing || !host;
-    element('controlMode').hidden = !preparing;
     if (formal) element('controlMode').value = core.control_mode;
-    element('enableRules').textContent = '冻结并启用五点规则';
     element('boundaryStatus').textContent = formal
         ? `当前权威时刻 ${core.second} / 3600 秒 · 第 ${core.step} / 720 步 · ${phaseNames[core.phase] || core.phase}`
-        : '准备和规则确认不消耗仿真时间。';
+        : preparing ? `初始配置确认：红方${current.clock?.ready?.red ? '已确认' : '未确认'} · 蓝方${current.clock?.ready?.blue ? '已确认' : '未确认'}。准备期间不消耗仿真时间。` : '连接符合总册的五点对局后显示共同规划边界。';
     const waiting = (core?.waiting_sides || []).map(side => side === 'red' ? '红方' : '蓝方').join('、');
+    const mapBlockers = preparing && Array.isArray(current.ruleset?.map_blockers) ? current.ruleset.map_blockers : [];
+    const mapBlockerSummary = mapBlockers.slice(0, 3).join('；') + (mapBlockers.length > 3 ? `；另有${mapBlockers.length - 3}项，详见地图发布验收明细` : '');
     element('planningSummary').textContent = incompatible
-        ? '当前是旧三点协同测试或其他规则对局，不适用五点总册。旧分析不能作为五点方案采用；请保留原局，另建符合总册的五点对局。'
-        : !formal ? '先在沙盘核对双方自定义编制、合法部署和三座兵营，再由双方分别确认初始配置。主持人随后冻结五点、模型及控制模式；地图发布校验未通过时保持准备阶段。'
-        : core.phase === 'technical_pause' ? '本轮共同规划失败，双方均不采用。由主持人按规则恢复，最多两轮；恢复仍使用共同边界。'
-        : core.planning_active ? '双方正在同一轮计算，先返回的一方等待，规则时钟保持不变。'
-        : core.phase !== 'planning' ? '双方本轮已共同处理。请在三维沙盘观看并按统一播放时钟推进；到下一60秒边界再规划。'
-        : core.control_mode === 'auto' ? 'AI自动模式：主持人启动双方共同计算，服务端校验后共同采用，不接受单方人工改令。'
-        : `人工确认模式：主持人启动同轮双方计算，本方操作员查看下方候选后采用或驳回。${waiting ? '仍待处理：' + waiting + '。' : ''}`;
+        ? '当前为旧三点协同测试或其他规则对局，不适用五点总册。请返回沙盘核对规则；不能采用旧分析或原地转换旧局。'
+        : !current ? '连接后核对本局规则与共同边界。准备阶段不消耗仿真时间。'
+        : !formal ? '先在沙盘核对双方自定义编制、合法部署与各兵种兵营，再保存本方模型并分别确认初始配置。主持人冻结五点、模型与控制模式；地图发布校验未通过时保持准备阶段。'
+        : unitTasks ? (['finished','aborted'].includes(core.phase) ? '本局已结束，可查看任务记录和结算结果。' : '在沙盘选择本方单位，点击“执行指令”。每个单位持续执行自己的任务，可单独改令或取消。')
+        : core.phase === 'technical_pause' ? '本轮共同规划失败。主持人可在当前仿真时刻重新发起共同规划，重试次数不限。'
+        : core.planning_active ? '红蓝双方正在同一轮计算，先返回的一方等待。规则时间不增加，不允许提前单方采用。'
+        : core.phase === 'finished' || core.phase === 'aborted' ? '本局已结束，规划与采用入口关闭。以下只展示服务端结算结果。'
+        : core.phase !== 'planning' ? '双方本轮已共同处理。请在三维沙盘按统一播放时钟观看与推进，到下一60秒共同边界再规划。'
+        : core.control_mode === 'auto' ? 'AI自动模式：主持人启动同轮双方计算，规则校验后共同采用，不接受人工采用或改令。'
+        : `人工确认模式：主持人启动同轮双方计算，双方分别审核各自候选并采用或驳回。${waiting ? '仍待处理：' + waiting + '。' : ''}`;
+    if (preparing && mapBlockers.length)
+        element('planningSummary').textContent += ` 当前仍处于准备局：${mapBlockerSummary}。地图发布前不能冻结正式五点对局。`;
+    if (formal && core.phase === 'planning' && core.second > 120 && !core.planning_active && !core.planning_completed)
+        element('planningSummary').textContent += '请在沙盘消费播放缓存后启动本轮规划，工作台不提供虚构的观看进度。';
+    const freezeMessage = formal ? {message:'本局五点规则已冻结，地图与初始配置已锁定。', error:false}
+        : freezeFeedback || (preparing && current.ruleset?.map_ready === false
+        ? {message:'当前无法完成冻结：地图发布验收尚未通过。' + mapBlockerSummary, error:true} : null);
+    element('freezeStatus').hidden = !host || !freezeMessage;
+    element('freezeStatus').textContent = freezeMessage?.message || '';
+    element('freezeStatus').classList.toggle('error', freezeMessage?.error === true);
     element('hostNotice').textContent = incompatible ? '当前规则不能原地转换为五点规则，旧局和历史记录继续保留。'
-        : formal ? '主持人仅管理共同规划和技术恢复，不读取或代替双方处理私有候选。工作台不冒充观看进度；120秒后的规划请在沙盘消费缓存后发起。'
-        : '双方确认初始配置后才能冻结控制模式。正式地图发布校验由服务端执行，失败会返回具体原因并保留原局。';
+        : unitTasks ? '在三维沙盘启动或暂停播放，红蓝双方可分别下达单位任务。'
+        : formal ? '主持人仅管理共同规划与技术恢复，不读取或代替双方处理私有候选。播放和推进请使用三维沙盘。'
+        : '双方确认初始配置后才能冻结。地图发布、五点通路与部署校验由服务端执行，校验失败保留原局。';
 }
 
-/** 显示同一个权威快照中的五点、本方任务与候选，不公开对方私有总分和报告。 */
+/**
+ * 将后端有理数字符串转换为显示值，裁决仍使用服务端未舍入值。
+ * @param {number|string|null} value 原始数值。
+ * @returns {string} 最多两位小数的显示值或缺省符号。
+ */
+function displayNumber(value) {
+    if (value == null || value === '') return '—';
+    const parts = String(value).split('/');
+    const number = parts.length === 2 ? Number(parts[0]) / Number(parts[1]) : Number(value);
+    return Number.isFinite(number) ? number.toLocaleString('zh-CN', {maximumFractionDigits:2}) : '—';
+}
+
+/**
+ * 展示同一快照中的本方候选，保留完整任务参数供采用前审阅。
+ * @param {object} core 本方五点投影。
+ * @returns {string} 已转义的候选内容。
+ */
+function candidateMarkup(core) {
+    if (core.control_mode === 'auto') {
+        if (!core.dispatch_json) return '<p>等待双方完成共同规划后显示本方记录。</p>';
+        const dispatch = JSON.parse(core.dispatch_json);
+        const describe = task => {
+            const order = task?.order || {};
+            const target = task?.target_point_id || order.target_id || order.camp_id;
+            return escaped((task?.unit_id || '未指定单位') + ' · ' + (actionNames[order.action] || order.action || '未识别动作') + (target ? ' · '+target : ''));
+        };
+        const groups = Object.entries(dispatch.reports).map(([group, tasks]) =>
+            '<p><strong>'+escaped(roleNames[group])+'组上报</strong>　'+(tasks.map(describe).join('，') || '本轮无建议任务')+'</p>');
+        const receipts = (core.field_deliveries || []).map(item => {
+            const resource = {energy:'能源', ammo:'弹药', hp:'耐久'}[item.category] || item.category;
+            return escaped(item.source_id+' → '+item.target_id+'，'+resource+'实际到账 '+displayNumber(item.amount));
+        });
+        return '<p>'+escaped(core.dispatch_summary).replace(/\n/g,'<br>')+'</p>'+groups.join('')+
+            '<p><strong>已签发任务</strong>　'+(dispatch.accepted.map(describe).join('，') || '本轮没有采用新任务')+'</p>'+
+            '<p><strong>当前规则步交付回执</strong>　'+(receipts.join('，') || '本步无交付')+'</p>'+
+            '<details data-detail-key="dispatch-'+dispatch.second+'"><summary>查看本轮观察、上报、指挥输出与裁判记录 JSON</summary><pre>'+escaped(core.dispatch_json)+'</pre></details>';
+    }
+    const candidate = core.planning_candidate;
+    const tasks = Array.isArray(candidate) ? candidate : [];
+    const intro = candidate == null ? '当前没有本方待确认候选。' : tasks.length ? `本轮本方候选共 ${tasks.length} 项任务。采用将提交此边界的完整候选。` : '本轮候选为空任务列表。采用前请确认是否符合本方意图。';
+    return `<p>${intro}</p><div class="candidate-list">${tasks.map(task => `<article class="candidate-task"><header><strong>${escaped(task.task_id)}</strong><span class="badge">${escaped(task.unit_id)} · ${escaped(actionNames[task.order?.action] || task.order?.action)}</span></header><p>目标：${escaped(task.target_point_id || task.order?.target_id || task.order?.camp_id || '见完整参数')} · 依赖：${escaped((task.depends_on || []).join('、') || '无')} · 持续：${task.duration_steps == null ? '—' : escaped(task.duration_steps * 5) + '秒'} · 截止：${task.deadline_second == null ? '—' : escaped(task.deadline_second) + '秒'}</p><details data-detail-key="candidate-${core.step}-${escaped(task.task_id)}"><summary>完整动作参数与预授权分支</summary><pre>${escaped(JSON.stringify(task, null, 2))}</pre></details></article>`).join('')}</div><details data-detail-key="fivepoint-candidate-${core.step}"><summary>技术详情 · 本轮任务全文与规则反馈</summary><pre>${escaped(candidate == null ? '尚无候选' : JSON.stringify(candidate, null, 2))}</pre><pre>${escaped(JSON.stringify(core.planning_feedback || {}, null, 2))}</pre></details>`;
+}
+
+/**
+ * 展示公开五点与本方私有账户，主持人不读取双方候选或资源。
+ * @param {object} current 当前席位的服务端投影。
+ * @returns {void}
+ */
 function renderFivepoint(current) {
-    const core = current.fivepoint;
+    const core = current.fivepoint, host = current.role === 'host';
+    renderRuleCard(current);
     configurationFrozen = true;
     element('modelStatus').textContent = '本局模型、提示词和预算已开局冻结，只读显示。';
-    const host = current.role === 'host';
     element('phase').textContent = phaseNames[core.phase] || core.phase;
     element('step').textContent = `${core.second}秒 · ${core.step}步`;
-    element('redScore').textContent = text(core.public_control?.red);
-    element('blueScore').textContent = text(core.public_control?.blue);
+    element('redScore').textContent = displayNumber(core.public_control?.red);
+    element('blueScore').textContent = displayNumber(core.public_control?.blue);
     element('ruleStatus').textContent = '五点总册 v1.1';
-    element('pointsCaption').textContent = `本局冻结 ${core.points?.length || 0} 个控制点`;
-    element('points').innerHTML = (core.points || []).map(point => `<tr><td>${escaped(point.point_id)}</td><td>${point.owner === 'red' ? '红方' : point.owner === 'blue' ? '蓝方' : '中立'}</td><td>${point.contested ? '争夺中' : point.owner ? '已控制' : '中立'}</td><td>${point.candidate === current.role && point.progress != null ? escaped(point.progress) + ' / 30秒' : '—'}</td><td>本局冻结地表</td></tr>`).join('');
-    element('tasks').innerHTML = (core.own_tasks || []).map(task => `<tr><td>${escaped(task.task_id)}<br>${escaped(task.unit_id)}</td><td>${escaped(actionNames[task.order?.action] || task.order?.action)}</td><td>${escaped((task.depends_on || []).join('、') || '无')}</td><td>${escaped(statusNames[task.status] || task.status)}<br>${escaped(task.reason || '')}</td></tr>`).join('');
-    element('analysisTitle').textContent = host ? '本轮共同处理状态' : '本轮本方候选与处理结果';
-    const expanded = element('runs').querySelectorAll('details[data-detail-key][open]').length > 0;
-    element('runs').innerHTML = host ? '<p>主持人只查看公共状态，双方候选仅各自席位可见。</p>'
-        : `<p>${core.control_mode === 'auto' ? 'AI自动模式，由服务端共同处理。' : '下列候选绑定当前共同边界，采用前请检查任务全文。'}</p><details data-detail-key="fivepoint-candidate"><summary>技术详情 · 本轮任务全文与反馈</summary><pre>${escaped(core.planning_candidate == null ? '当前没有本方待确认候选。' : JSON.stringify(core.planning_candidate, null, 2))}</pre><p>本方规划反馈</p><pre>${escaped(JSON.stringify(core.planning_feedback || {}, null, 2))}</pre></details>`;
-    element('runs').querySelectorAll('details[data-detail-key]').forEach(detail => detail.open = expanded);
-    element('roles').innerHTML = Object.entries(roleNames).map(([, title]) => `<article class="role"><h3>${title}</h3><span class="badge">${core.planning_active ? '本轮共同计算中' : core.planning_completed ? '本轮计算已结束' : '等待共同规划'}</span><p class="muted">${host ? '仅显示共同状态' : '以本轮候选及规则反馈为准'}</p></article>`).join('');
-    element('limitations').textContent = JSON.stringify({rule_version:core.rule_version, control_mode:core.control_mode,
-        step_seconds:5, plan_interval_seconds:60, round_deadline_real_seconds:120,
-        own_score:core.own_score, own_resources:core.own_resources, result:core.result}, null, 2);
-    element('result').textContent = core.result ? `对局结束 · ${core.result.reason}` : '本页显示当前权威快照；沙盘观看使用独立播放游标。';
+    element('pointsCaption').textContent = `本局冻结 ${core.points?.length || 0} 个等权控制点`;
+    element('points').innerHTML = (core.points || []).map(point => `<tr><td>${escaped(point.point_id)}</td><td>${point.owner === 'red' ? '红方' : point.owner === 'blue' ? '蓝方' : '中立'}</td><td>${!host && point.candidate === current.role && point.progress > 0 ? (point.owner ? '本方中立化中' : '本方占领中') : point.contested ? '争夺中' : point.owner ? '已控制' : '中立'}</td><td>${!host && point.candidate === current.role && point.progress != null ? escaped(point.progress) + ' / 30秒' : '—'}</td><td>${point.owner && !point.contested ? '按完整结算步累计' : '不累计控点分'}</td></tr>`).join('');
+    element('tasks').innerHTML = host ? '' : (core.own_tasks || []).map(task => `<tr><td>${escaped(task.task_id)}<br>${escaped(task.unit_id)}</td><td>${escaped(actionNames[task.order?.action] || task.order?.action)}</td><td>${escaped((task.depends_on || []).join('、') || '无')}</td><td>${escaped(statusNames[task.status] || task.status)}<br>${escaped(task.reason || '')}</td></tr>`).join('');
+    element('scorePanel').hidden = host || !core.own_score;
+    element('scoreTitle').textContent = (current.role === 'red' ? '红方' : '蓝方') + '得分与资源';
+    const scores = host ? null : core.own_score;
+    element('ownScores').innerHTML = scores ? [['control','占点 / 70'],['destruction','击毁 / 20'],['resource','资源 / 30'],['total','本方总分 / 120']].map(([key,label]) => `<div class="score-cell">${label}<strong>${displayNumber(scores[key])}</strong></div>`).join('') : '';
+    const resources = host ? null : core.own_resources;
+    element('ownResources').textContent = resources ? `本方剩余账户合计：能源 ${displayNumber(resources.energy)} · 弹药 ${displayNumber(resources.ammo)} · 材料 ${displayNumber(resources.material)}。含公共储备与存活单位账户；显示值已舍入，裁决使用精确值。` : '';
+    element('analysisTitle').textContent = host ? '本轮公共处理状态' : core.control_mode === 'auto' ? '本方最近一次调度' : '本轮本方候选方案';
+    element('candidateCaption').textContent = host ? '主持人不查看私有候选' : `第${core.step}步 · ${core.second}秒边界`;
+    const expanded = new Set(Array.from(element('runs').querySelectorAll('details[data-detail-key][open]'), detail => detail.dataset.detailKey));
+    element('runs').innerHTML = host ? '<p>双方候选与反馈仅各自席位可见。主持人只管理共同规划和技术恢复。</p>' : candidateMarkup(core);
+    element('runs').querySelectorAll('details[data-detail-key]').forEach(detail => detail.open = expanded.has(detail.dataset.detailKey));
+    element('limitations').textContent = JSON.stringify({rule_version:core.rule_version, control_mode:core.control_mode, step_seconds:5, ...(core.persistent_tasks ? {task_submission:'unit-v1'} : {plan_interval_seconds:60, round_deadline_real_seconds:120}), result:core.result}, null, 2);
+    const reasonNames = {elimination:'单方全灭',mutual_elimination:'双方全灭',time_limit:'到达对局时限',surrender:'一方投降',technical_abort:'技术中止'};
+    element('result').textContent = core.result ? `本局结算 · ${core.result.winner === 'red' ? '红方获胜' : core.result.winner === 'blue' ? '蓝方获胜' : core.phase === 'aborted' ? '技术中止，不判胜负' : '平局'} · 原因：${reasonNames[core.result.reason] || text(core.result.reason)}` : '本页为权威快照。播放游标、180秒初始缓冲、120秒再缓冲与统一播放速度由三维沙盘管理。';
+    const finalScores = ['finished','aborted'].includes(core.phase) ? core.result?.scores : null;
+    element('finalPanel').hidden = !finalScores;
+    element('finalScores').innerHTML = finalScores ? ['red','blue'].map(side => `<tr><td>${side === 'red' ? '红方' : '蓝方'}</td>${['control','destruction','resource','total'].map(key => `<td>${displayNumber(finalScores[side]?.[key])}</td>`).join('')}</tr>`).join('') : '';
+    if (core.result) element('limitations').textContent = JSON.stringify(core.result, null, 2);
+    feedback(element('planningSummary').textContent, core.phase === 'technical_pause');
 }
 
+/**
+ * 展示双方四角色的公共状态，缺少上报时明确显示未知。
+ * @param {object|null} current 当前席位的服务端投影。
+ * @returns {void}
+ */
+function renderAgentStatuses(current) {
+    const core = current?.fivepoint?.rule_version === fivepointVersion ? current.fivepoint : null;
+    const viewer = current?.role || element('role').value || 'red';
+    const sides = viewer === 'host' ? ['red','blue'] : [viewer === 'blue' ? 'blue' : 'red'];
+    element('roles').classList.toggle('single-team', sides.length === 1);
+    element('agentStatusTitle').textContent = viewer === 'host' ? '红蓝双方智能体状态' : (viewer === 'blue' ? '蓝方' : '红方') + '智能体状态';
+    const names = {queued:'等待调用',running:'规划中',succeeded:'规划完成',failed:'规划失败',cancelled:'未启动已取消',interrupted:'规划中断',unknown:'未上报',waiting:'等待共同规划',preparing:'待开局',disconnected:'未连接',incompatible:'规则不兼容'};
+    const fallback = !current ? 'disconnected' : canPrepare(current) ? 'preparing' : !core ? 'incompatible'
+        : core.phase === 'planning' && !core.planning_active && !core.planning_completed ? 'waiting' : 'unknown';
+    element('roles').innerHTML = sides.map(side => {
+        const team = side === 'red' ? '红方' : '蓝方';
+        const detail = !current ? '连接后显示本局实际状态，可通过下方入口接入并配置。'
+            : !core ? canPrepare(current) ? '准备阶段 · AI 服务分别配置，开局时冻结。' : '当前对局不适用五点智能体状态。'
+            : core.planning_active ? (core.agent_status_live ? '实时角色状态 · 双方使用同一个共同边界。' : '正在共同规划，等待服务端上报分角色状态。')
+            : `最近规划状态：${core.agent_status_second ?? core.second}秒边界。` + (core.control_mode === 'manual' && core.planning_completed && core.phase === 'planning' ? (core.waiting_sides?.includes(side) ? '本方待确认。' : '本方已处理。') : '');
+        return `<article class="team-status ${side}"><header><h3>${team}智能体</h3><button type="button" data-configure-side="${side}" ${configBusy || pending ? 'disabled' : ''}>配置${team} AI 服务</button></header><p class="muted">${escaped(detail)}</p><div class="agent-status-list">${Object.entries(roleNames).map(([role,title]) => {
+            const reported = core?.agent_statuses?.[side]?.[role];
+            const state = Object.prototype.hasOwnProperty.call(names, reported) ? reported : fallback;
+            const failure = core?.agent_errors?.[side]?.[role];
+            const explanation = state === 'failed' ? (failure ? `${failure.message}（${failure.code}）` : '本次记录未保存具体原因')
+                : state === 'cancelled' && role === 'commander' ? '本方兵种报告未全部完成，汇总未启动' : '';
+            return `<article class="agent-status-card"><strong>${title}</strong><span class="badge" data-state="${state}">${names[state]}</span>${explanation ? `<p class="muted">${escaped(explanation)}</p>` : ''}</article>`;
+        }).join('')}</div></article>`;
+    }).join('');
+}
 
+/**
+ * 接入指定阵营并展开 AI 服务表单；只读取配置，不保存或调用模型。
+ * @param {string} side 需要配置的红方或蓝方席位。
+ * @returns {Promise<void>} 完成席位接入及表单定位。
+ */
+async function openAIConfiguration(side) {
+    if (!['red','blue'].includes(side)) throw Error('请选择红方或蓝方 AI 服务');
+    if (configBusy) throw Error('正在读取或测试配置，请稍后再切换');
+    if (pending) throw Error('请先核对原请求结果，再切换 AI 配置席位');
+    if (!session || view?.role !== side || !configuration) {
+        element('role').value = side; selectSeat(side);
+        await connect();
+    }
+    if (!configuration || view?.role !== side) throw Error('本方 AI 配置尚未加载，请重新连接');
+    const panel = element('configPanel'); panel.hidden = false; panel.open = true;
+    panel.scrollIntoView({behavior:'smooth',block:'start'});
+    if (!element('base_url').disabled) element('base_url').focus({preventScroll:true});
+    feedback(configurationFrozen ? '本局 AI 配置已开局冻结，目前只读显示。' : '请填写 API 根地址、模型名称和 API 密钥，启用后保存本方配置。连接测试需另行点击并确认费用。');
+}
+
+element('roles').onclick=event=>{
+    const button=event.target.closest('[data-configure-side]');
+    if(button)safely(()=>openAIConfiguration(button.dataset.configureSide));
+};
+
+/**
+ * 清除当前席位全部私有内容并锁定操作，避免切换后的状态残留。
+ * @returns {void}
+ */
 function clearSeatDisplay() {
-    for (const id of ['tasks', 'points', 'roles', 'runs', 'limitations', 'policies']) element(id).innerHTML = '';
-    for (const id of ['redScore', 'blueScore', 'phase', 'step', 'ruleStatus']) element(id).textContent = '—';
-    element('result').textContent = '';
-    element('connection').textContent = '未连接席位';
-    element('modelStatus').textContent = '等待连接';
-    element('saveConfig').disabled = true;
-    configurationFrozen = false;
-    for (const id of ['plan', 'ready', 'adoptCandidate', 'rejectCandidate', 'enableRules', 'retryPlanning']) element(id).disabled = true;
-    element('decisionActions').hidden = true;
-    element('boundaryStatus').textContent = '';
-    element('planningSummary').textContent = '连接后核对本局规则与共同边界。';
-    for (const id of ['base_url', 'model', 'credential_ref', 'temperature', 'max_output_tokens', 'timeout_seconds']) element(id).value = '';
-    element('configPanel').hidden = true;
-    element('planningPanel').hidden = true;
-    element('hostPanel').hidden = true;
+    renderRuleCard(null);
+    freezeFeedback = null; freezing = false; publishingMap = false; mapReportKey = null;
+    element('mapReleaseDetails').hidden = true;
+    element('mapReleaseChecks').textContent = '';
+    element('saveCredential').hidden = true;
+    element('credentialNotice').hidden = true;
+    for (const id of ['tasks','points','roles','runs','limitations','policies','ownScores']) element(id).innerHTML = '';
+    for (const id of ['redScore','blueScore','phase','step']) element(id).textContent = '—';
+    element('ruleStatus').textContent = '未连接';
+    element('ownResources').textContent = ''; element('scorePanel').hidden = true;
+    element('finalPanel').hidden = true; element('finalScores').innerHTML = '';
+    element('runs').textContent = '尚未连接。双方只查看各自候选；主持人仅查看公共处理状态。';
+    element('analysisTitle').textContent = '本轮本方候选方案';
+    element('candidateCaption').textContent = '与当前共同边界绑定';
+    element('pointsCaption').textContent = '五个等权控制点 · 等待本局冻结数据';
+    element('connection').textContent = '尚未连接 · 请选择席位接入当前对局';
+    element('connect').textContent = '连接当前对局';
+    element('modelStatus').textContent = '等待连接'; configurationFrozen = false; frozenConfigurationLoaded = false; frozenConfigurationBranch = null;
+    for (const input of element('configPanel').querySelectorAll('input,select')) { input.value = ''; if (input.type === 'checkbox') input.checked = false; }
+    for (const kind of Object.keys(modelKinds)) element('test-'+kind).textContent = '尚未测试。';
+    element('knowledgeResult').textContent = '尚未检索。';
+    element('checkPending').hidden = true; element('refresh').disabled = true;
+    element('result').textContent = '本页显示权威状态。观看进度与播放速度请在三维沙盘管理。';
+    renderPlanning(null); lockConfiguration(false);
+    renderAgentStatuses(null);
 }
-
 
 element('adoptCandidate').onclick=()=>safely(()=>reviewCandidate('adopt'));
 element('rejectCandidate').onclick=()=>safely(()=>reviewCandidate('reject'));
-element('retryPlanning').onclick=()=>safely(()=>command('retry_fivepoint_planning',{},view));
-setInterval(()=>{if(session)safely(refresh);},3000);
+element('retryPlanning').onclick=()=>safely(async()=>{
+    await refresh();
+    if (view?.role !== 'host' || view.fivepoint?.rule_version !== fivepointVersion || view.fivepoint.phase !== 'technical_pause') throw Error('当前不可恢复共同规划');
+    return command('retry_fivepoint_planning', {}, view);
+});
+clearSeatDisplay();
+
+try {
+    const selected = globalThis.sessionStorage?.getItem(connectionStorageKey+'selected-role');
+    if (Object.hasOwn(seatNames, selected)) element('role').value = selected;
+} catch {}
+safely(syncConnection);
+setInterval(()=>safely(syncConnection),3000);
 </script>
 </html>

@@ -1,6 +1,8 @@
 """验证本机交付检查的准入规则及脱敏，不连接真实数据库和模型。"""
 
 from contextlib import ExitStack
+from io import BytesIO
+import json
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +46,16 @@ class DeliveryCheckTests(unittest.TestCase):
         self.assertFalse(report['software_ready'])
         self.assertFalse(report['passed'])
         self.assertNotIn('private-connection-value', str(report))
+
+    def test_service_check_accepts_current_status_and_configuration_entries(self):
+        """工作台改版后检查实际入口，不再要求已经移除的旧规划按钮。"""
+        from backend.agent_graph import AGENT_RUNTIME_REVISION
+        health = json.dumps(dict(database_ready=True, agent_orchestration=dict(
+            runtime_revision=AGENT_RUNTIME_REVISION))).encode()
+        page = '<h2>红蓝双方智能体状态</h2><summary>配置 AI 服务</summary>'.encode()
+        with patch.object(delivery_check, 'build_opener') as factory:
+            factory.return_value.open.side_effect = [BytesIO(health), BytesIO(page)]
+            self.assertEqual(delivery_check.service_readiness()['runtime_revision'], AGENT_RUNTIME_REVISION)
 
 
 if __name__ == '__main__':

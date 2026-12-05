@@ -32,6 +32,12 @@ def can_produce(authority_second: int, played_second, finished=False) -> bool:
     return not finished and authority_second < 3600 and authority_second % 60 == 0 and authority_second - played <= 120
 
 
+def can_prepare_round(step: int, played_second: int, origin_step: int = 0, *, automatic=False) -> bool:
+    """自动对局按已提交步连续计算，人工对局保留可在观看时下令的提前量。"""
+    return (0 <= origin_step * 5 <= played_second <= step * 5 < 3600
+            and (automatic or step // 12 <= played_second // 60 + 1))
+
+
 def start_or_resume(authority_second: int, played_second, *, started=False, stalled=False, finished=False) -> Fraction:
     """统一初始180秒门槛、断流120秒门槛与提前终局排空条件。"""
     rate = playback_rate(authority_second, played_second, stalled=stalled, finished=finished)

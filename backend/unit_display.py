@@ -1,11 +1,33 @@
 """为角色过滤后的单位补充玩家展示属性。"""
 
 import math
+from copy import deepcopy
+
+from backend.movement import is_garrisoned
+from backend.spatial import meters
 
 # 仅用于玩家界面展示的设计参考值，不参与命令校验或战斗结算。
 REFERENCE_ATTRIBUTES = dict(vision_m=dict(recon=1600, ground=800, support=600),
     base_damage=20, defense=dict(recon=0, ground=0.25, support=0.1),
     attack_range_m=1000, attack_supply=5, service_range_m=100, service_per_step=20)
+
+
+def deployment_map_contacts(state: dict, role: str) -> list[dict]:
+    """返回本席位部署地图视野圆内的对方棋子，仅投影当前画面。"""
+    if role not in ('red', 'blue'):
+        return []
+    pieces = [(unit, meters(unit['position'])) for unit in state['units']
+              if unit.get('camp_id') and unit.get('position') and (unit.get('durability') or 0) > 0
+              and not is_garrisoned(state, unit)]
+    circles = [(center, REFERENCE_ATTRIBUTES['vision_m'][unit['unit_type']])
+               for unit, center in pieces if unit['side'] == role]
+    visible = []
+    for unit, point in pieces:
+        if unit['side'] == role or not any(math.dist(point, center) <= radius for center, radius in circles):
+            continue
+        visible.append(dict(unit_id=unit['unit_id'], side=unit['side'], unit_type=unit['unit_type'],
+                            name=unit['name'], position=deepcopy(unit['position']), status='部署视野内'))
+    return visible
 
 def enrich_units(units: list[dict], manifest: dict) -> list[dict]:
     """在视图副本中添加冻结资源上限与新版参考属性。

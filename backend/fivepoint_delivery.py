@@ -29,8 +29,21 @@ def audit(root: Path = PROJECT_ROOT) -> dict:
     rule_map_path = root / "backend/fivepoint-map.json"
     rule_map = json.loads(rule_map_path.read_text(encoding="utf-8")) if rule_map_path.exists() else {}
     checks = []
+    release = None
+    if rule_map.get('schema_version') == 'qinglan-fivepoint-map-v1':
+        from backend.fivepoint_map_release import status
+        release = status(root)
     for field, message in REQUIRED_MAP_FIELDS.items():
-        checks.append(dict(id=field, passed=bool(rule_map.get(field)), message=message))
+        if release is None:
+            passed = bool(rule_map.get(field))
+        else:
+            prefixes = {'support_layers': ('semantics', 'bridge_approaches'), 'forest_regions': ('semantics',),
+                        'point_surfaces': ('point:',), 'camp_service_regions': ('camp_service_regions',),
+                        'docking_surfaces': ('docking_surfaces:',), 'route_acceptance': ('roads:', 'route:', 'independent:'),
+                        'fairness_acceptance': ('fairness:',)}[field]
+            relevant = [item for item in release.get('checks', []) if item['id'].startswith(prefixes)]
+            passed = release.get('status') != 'stale' and bool(relevant) and all(item['passed'] for item in relevant)
+        checks.append(dict(id=field, passed=passed, message=message))
     identity = (rule_map.get("source_sha256") == map_hash and rule_map.get("terrain_version") == TERRAIN_VERSION)
     checks.append(dict(id="map_version", passed=identity, message="规则地图必须绑定当前显示地图摘要及地形规则版本"))
     evidence_path = root / "backend/Verification/fivepoint-release.json"

@@ -3,7 +3,7 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from backend.unit_display import enrich_units
+from backend.unit_display import deployment_map_contacts, enrich_units
 
 
 class UnitDisplayTests(TestCase):
@@ -46,3 +46,26 @@ class UnitDisplayTests(TestCase):
         self.assertFalse(attributes["durability_known"])
         self.assertFalse(attributes["energy_known"])
         self.assertFalse(attributes["supply_known"])
+
+    def test_deployment_map_visibility_follows_each_seats_display_radius(self):
+        """移动后立即重算边界；驻营、未部署和失效单位不显示。"""
+        red = dict(unit_id='R-G01', name='红车', side='red', unit_type='ground', position=dict(x='10', y='10'),
+                   durability=100, camp_id='red-camp', movement_departed=True)
+        blue = dict(red, unit_id='B-S01', side='blue', unit_type='support', name='蓝车', camp_id='blue-camp',
+                    position=dict(x='18', y='10'), task='内部草稿')
+        state = dict(units=[red, blue], lifecycle=dict(phase='preparing'),
+                     camps=[dict(camp_id=unit['camp_id'], position=unit['position']) for unit in (red, blue)])
+        marker, = deployment_map_contacts(state, 'red')
+        self.assertEqual(marker['unit_id'], blue['unit_id'])
+        self.assertNotIn('task', marker)
+        self.assertEqual(deployment_map_contacts(state, 'blue'), [])
+        self.assertEqual(deployment_map_contacts(state, 'host'), [])
+        blue['position'] = dict(x='18.001', y='10')
+        self.assertEqual(deployment_map_contacts(state, 'red'), [])
+        blue['position'] = dict(x='10', y='14')
+        self.assertEqual([item['unit_id'] for item in deployment_map_contacts(state, 'blue')], ['R-G01'])
+        for patch in (dict(movement_departed=False), dict(camp_id=None), dict(durability=0)):
+            with self.subTest(patch=patch):
+                modified = dict(state, units=[red, dict(blue, **patch)])
+                for role in ('red', 'blue'):
+                    self.assertEqual(deployment_map_contacts(modified, role), [])

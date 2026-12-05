@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "version": "qinglan-fivepoint-custom-v1.1",
+  "ruleset": "qinglan-fivepoint-custom-v1.1",
+  "terrain_version": "qinglan-terrain-v1.0",
+  "planning_only": true,
+  "documents": [
+    {
+      "id": "qf-01",
+      "file": "rule-overview.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--rule-overview.txt",
+      "source_path": "backend/fivepoint_parameters.py",
+      "source_section": "规则总览与时间",
+      "source_line": 1,
+      "sha256": "28d9352b10682318e051513cd0b155b0d375539f8955f5b36c3a25c8fee15d53",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-02",
+      "file": "scoring.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--scoring.txt",
+      "source_path": "backend/fivepoint_parameters.py",
+      "source_section": "五点控制与计分",
+      "source_line": 20,
+      "sha256": "729ef072f3437c5751580e3402bf7797fca7f022fa00234001d7c600f6583523",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-03",
+      "file": "roster.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--roster.txt",
+      "source_path": "backend/fivepoint_parameters.py",
+      "source_section": "编制与兵种",
+      "source_line": 35,
+      "sha256": "c4597248082feb251a2132e09684a50facac73c4bdcc25cb1ba7978042cc6f57",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-04",
+      "file": "planning.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--planning.txt",
+      "source_path": "backend/agent-workbench.html",
+      "source_section": "共同规划与智能体",
+      "source_line": 50,
+      "sha256": "82489f3146bcaf23685ef3ac1d04d0a6b0069c70819ea62b06323387113b8e7d",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-05",
+      "file": "movement.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--movement.txt",
+      "source_path": "backend/fivepoint_parameters.py",
+      "source_section": "移动、地表与通路",
+      "source_line": 70,
+      "sha256": "61a07c96d458af7cfa6fa56874d5f016cdfcb5ea8531171577c74568f507051e",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-06",
+      "file": "resources.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--resources.txt",
+      "source_path": "backend/fivepoint_parameters.py",
+      "source_section": "资源与持续结算",
+      "source_line": 90,
+      "sha256": "4b4e038a4152a7d9b5ee82689e7aa0edc77d9328ac86e642f264e901644fa811",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-07",
+      "file": "visibility.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--visibility.txt",
+      "source_path": "backend/agent-workbench.html",
+      "source_section": "席位可见范围与存档",
+      "source_line": 110,
+      "sha256": "7f588865e9f31c9e2feeb0baa20f2b19b80fc9ceef00c2cac4051f1733485e91",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-08",
+      "file": "map-gate.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--map-gate.txt",
+      "source_path": "backend/agent-workbench.html",
+      "source_section": "地图发布与开战门禁",
+      "source_line": 130,
+      "sha256": "bf9e5d693d583f87cd6c93ecafb26df6ae70c2a49196fb7bdc18204e8dcf96a6",
+      "status": "current_rules_preparation_reference"
+    },
+    {
+      "id": "qf-09",
+      "file": "model-diagnostics.txt",
+      "file_source": "qinglan-fivepoint-custom-v1.1--model-diagnostics.txt",
+      "source_path": "backend/agent-workbench.html",
+      "source_section": "模型连接诊断",
+      "source_line": 150,
+      "sha256": "a317badda4ee945a6ea38fe0cdc90c7551e2e96851b36f6d70875db7dbc927f1",
+      "status": "current_rules_preparation_reference"
+    }
+  ]
+}

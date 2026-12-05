@@ -32,8 +32,9 @@ namespace Qiongtu.Sandbox
             {
                 if (automatic) { message = "后端结束事务已自动归档各席位，刷新服务端历史可查看"; return true; }
                 if (serverClient.Busy || serverClient.HasPending || !serverClient.Healthy) { message = "后端同步未就绪，未提交归档"; return false; }
-                serverClient.Command("archive_match", new SandboxServerSaveInput { display_name = string.IsNullOrWhiteSpace(historyName) ? null : historyName.Trim() });
-                message = "已提交服务端归档请求，成功后请刷新记录；未写入浏览器"; return true;
+                var input = string.IsNullOrWhiteSpace(historyName) ? null : new SandboxServerSaveInput { display_name = historyName.Trim() };
+                serverClient.Command("archive_match", input);
+                message = "正在等待服务端确认归档"; return true;
             }
             var observation = SandboxHistoryObservation.FromProjection(projection);
             var entry = NewArchive();

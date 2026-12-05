@@ -111,7 +111,7 @@ namespace Qiongtu.Sandbox.Editor
                 set("showingPreview", false); set("resultEvidence", null); invoke("RenderSettingsSection", new object[0]);
                 Check(content.Q<Label>("resultScore").text == "— : —" && content.Q<Label>("resultVerdict").text == "待裁定", "live page never reuses preview");
                 set("settingsSection", "history"); invoke("RenderSettingsSection", new object[0]);
-                Check(content.Q<Button>("archiveCurrentMatch") == null && content.Query<Button>().ToList().Count(button => button.name.StartsWith("history-")) == 2, "settings history renders archives without removed manual action");
+                Check(content.Q<Button>("archiveCurrentMatch").enabledSelf && content.Query<Button>().ToList().Count(button => button.name.StartsWith("history-")) == 2, "历史记录显示当前对局归档入口和已有档案");
                 set("role", SandboxRole.Blue); invoke("RenderSettingsSection", new object[0]);
                 Check(content.Query<Button>().ToList().Count(button => button.name.StartsWith("history-")) == 1, "different seat sees preview but not red observation");
                 set("role", SandboxRole.Red);
@@ -135,7 +135,7 @@ namespace Qiongtu.Sandbox.Editor
                 invoke("ShowPendingEndResult", new object[0]);
                 Check((bool)typeof(SandboxHudController).GetField("pendingEndResult", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(hud)
                     && draft.red.profileVersion == "unsaved-draft", "end result defers without replacing settings draft");
-                set("showLocalReportHistory", true);
+                set("serverMode", false);
                 // The real entry stays inside Settings, with the exact same draft and scroll view.
                 var settings = new VisualElement { name = "settingsFixture" };
                 settings.AddToClassList("settings-backdrop"); settings.AddToClassList("ui-blocker"); root.Add(settings);
@@ -200,8 +200,13 @@ namespace Qiongtu.Sandbox.Editor
                 content.Q<DropdownField>("resultSource").value = "当前对局";
                 Check(content.Q<Label>("resultScore").text == "— : —" && content.Q<Button>("archiveResultPreview") == null, "current match action clears preview and disables preview-save");
                 invoke("NavigateReport", new object[] { "history" });
-                Check(content.Q<Button>("archiveCurrentMatch") == null && store.ReadAll(out _).Length == savedCount + 1,
-                    "reopening history has no manual archive action and preserves saved archives");
+                projection.step = 17;
+                Click(content, "archiveCurrentMatch");
+                var savedMatch = store.ReadAll(out _).First(item => item.source == "local" && item.matchId == source.Current.sessionId && item.observation.step == 17);
+                Check(store.ReadAll(out _).Length == savedCount + 2 && savedMatch.role == SandboxRole.Red && savedMatch.phase == "进行中"
+                    && content.Q<Button>("history-" + savedMatch.id) != null, "归档当前对局后保存席位和当前步，并立即在列表中显示");
+                invoke("NavigateReport", new object[] { "history" });
+                Check(content.Q<Button>("history-" + savedMatch.id) != null && store.ReadAll(out _).Length == savedCount + 2, "重新打开页面可读取已归档对局");
                 set("historyMessage", "history-notice-without-management"); invoke("RenderSettingsSection", new object[0]);
                 Check(content.Query<Label>().ToList().Any(label => label.text == "history-notice-without-management"),
                     "history notices remain visible without management card");
@@ -215,12 +220,25 @@ namespace Qiongtu.Sandbox.Editor
                 Check(content.Q<Button>("historyPrevious").enabledSelf && !content.Q<Button>("historyNext").enabledSelf, "last page boundary");
                 Click(content, "historyPrevious");
                 Check(!content.Q<Button>("historyPrevious").enabledSelf, "previous returns to first page");
-                set("serverMode", true); invoke("RenderSettingsSection", new object[0]);
-                Check(content.Q<Button>("archiveCurrentMatch") == null, "server local history omits invalid live archive action");
                 typeof(SandboxServerClient).GetProperty("Busy").GetSetMethod(true).Invoke(client, new object[] { true });
-                content.Q<DropdownField>("historySource").value = "服务端历史";
-                Check(content.Q<Button>("queryServerHistory") == null && !content.Q<Button>("archiveServerMatch").enabledSelf, "server auto-query replaces button and busy archive remains guarded");
+                set("serverMode", true); invoke("RenderSettingsSection", new object[0]);
+                Check(content.Q<DropdownField>("historySource") == null && content.Q<Button>("archiveCurrentMatch") == null,
+                    "联网历史页直接展示服务端档案");
+                Check(content.Q<Button>("queryServerHistory") == null && content.Q<Button>("archiveServerMatch").enabledSelf,
+                    "同步期间仍可打开归档表单");
+                Click(content, "archiveServerMatch");
+                Check(!content.Q<Button>("confirmServerArchive").enabledSelf, "同步期间不能提交归档");
+                Click(content, "cancelServerArchive");
                 Check(content.Q<Button>("serverHistoryPrevious") == null && content.Q<Button>("serverHistoryNext") == null, "pagination omitted for a single empty page");
+                const string archiveTitle = "服务端归档列表验证";
+                set("serverHistory", new SandboxServerArchiveList { total = 1, items = new[] {
+                    new SandboxServerArchive { id = "fixture-archive", title = archiveTitle, phase = "finished",
+                        created_at = DateTimeOffset.UtcNow.ToString("O") }
+                } });
+                invoke("RenderSettingsSection", new object[0]);
+                Check(content.Query<Label>().ToList().Any(label => label.text == archiveTitle)
+                    && content.Query<Button>().ToList().All(button => button.text != archiveTitle)
+                    && content.Q("archiveDetail") == null, "服务端档案只显示列表信息");
                 Click(content, "refreshServerHistory");
                 Check(content.Query<Label>().ToList().Any(l => l.text.Contains("等待同步")), "busy query is queued instead of silently dropped");
                 content.Q<TextField>("serverHistorySearch").value = "server-search";
@@ -228,9 +246,27 @@ namespace Qiongtu.Sandbox.Editor
                 foreach (var filter in new[] { "全部记录", "进行中", "已结束" }) content.Q<DropdownField>("serverHistoryStatus").value = filter;
                 Check(content.Q<DropdownField>("serverHistoryStatus").value == "已结束", "server phase selection uses single dropdown");
                 Check((bool)typeof(SandboxHudController).GetField("serverHistoryRefreshPending", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hud), "latest search and filter remain queued while busy");
-                content.Q<DropdownField>("historySource").value = "本机 / 规则预演档案";
-                Check(content.Q<DropdownField>("historyStatus") != null && draft.red.profileVersion == "unsaved-draft", "source switching keeps the same settings draft");
+                set("serverHistoryRefreshPending", false);
+                invoke("OnServerCommandFinished", new object[] { "archive_match", false });
+                Check(content.Q<Label>("serverArchiveStatus").text == "归档失败，请重试"
+                    && !(bool)typeof(SandboxHudController).GetField("serverHistoryRefreshPending", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hud), "失败回执提示重试且不刷新档案");
+                set("historyPage", 2);
+                invoke("OnServerCommandFinished", new object[] { "archive_match", true });
+                Check(content.Q<Label>("serverArchiveStatus").text == "当前对局已归档"
+                    && (bool)typeof(SandboxHudController).GetField("serverHistoryRefreshPending", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hud)
+                    && (int)typeof(SandboxHudController).GetField("historyPage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hud) == 0,
+                    "成功回执确认归档，并等待传输空闲后刷新第一页");
+                Check(draft.red.profileVersion == "unsaved-draft", "查看服务端历史保留设置草稿");
                 typeof(SandboxServerClient).GetProperty("Busy").GetSetMethod(true).Invoke(client, new object[] { false });
+                invoke("RenderSettingsSection", new object[0]);
+                Check(content.Q<TextField>("serverHistoryName") == null, "打开归档表单前不显示名称输入");
+                Click(content, "archiveServerMatch");
+                content.Q<TextField>("serverHistoryName").value = "自定义对局名称";
+                invoke("RenderSettingsSection", new object[0]);
+                Check(content.Q<TextField>("serverHistoryName").value == "自定义对局名称"
+                    && content.Q<Button>("confirmServerArchive").enabledSelf, "确认归档之前可填写并保留对局名称");
+                Click(content, "cancelServerArchive");
+                Check(content.Q<TextField>("serverHistoryName") == null, "取消关闭归档表单");
                 set("historyMessage", "history-only-query-error");
                 invoke("NavigateReport", new object[] { "results" });
                 Check(content.Query<Label>().ToList().All(l => !l.text.Contains("history-only-query-error")), "history query notice does not leak into result page");

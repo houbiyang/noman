@@ -4,6 +4,7 @@ from copy import deepcopy
 from io import BytesIO
 import json
 import unittest
+from urllib.error import URLError
 from unittest.mock import patch
 
 from backend.agent_contracts import AgentConfiguration, AgentReport
@@ -122,18 +123,51 @@ class AgentModelTests(unittest.TestCase):
                     self.assertEqual(payload['max_tokens'], 2048)
                     self.assertNotIn('reasoning_effort', payload)
 
+    def test_direct_api_key_is_used_without_environment_variable(self):
+        """直接填写的密钥可以完成连接，不要求同名环境变量存在。"""
+        configuration = AgentConfiguration()
+        configuration.model.enabled = True
+        configuration.model.base_url = 'https://api.deepseek.com'
+        configuration.model.model = 'explicit-test-fixture'
+        configuration.model.api_key = 'direct-test-secret'
+        response = dict(choices=[dict(message=dict(content='{}'), finish_reason='stop')])
+        with patch.dict('os.environ', {}, clear=True), patch('backend.agent_model.build_opener') as opener:
+            opener.return_value.open.return_value = BytesIO(json.dumps(response).encode('utf-8'))
+            MessageModel(configuration).complete([dict(role='user', content='测试')], [])
+        request = opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.headers['Authorization'], 'Bearer direct-test-secret')
+
     def test_truncated_response_is_reported_as_budget_failure(self):
         """模型耗尽输出上限时明确报错，不把半个结构化对象当作可采用结果。"""
         configuration = AgentConfiguration()
         configuration.model.enabled = True
         configuration.model.base_url = 'http://127.0.0.1:1/v1'
         configuration.model.model = 'explicit-test-fixture'
-        response = dict(choices=[dict(message=dict(content='{'), finish_reason='length')])
+        response = dict(choices=[dict(message=dict(content='{'), finish_reason='length')], usage=dict(total_tokens=2100))
         with patch('backend.agent_model.build_opener') as opener:
             opener.return_value.open.return_value = BytesIO(json.dumps(response).encode('utf-8'))
             with self.assertRaises(ServiceError) as caught:
                 MessageModel(configuration).complete([dict(role='user', content='测试')], [])
         self.assertEqual(caught.exception.code, 'MODEL_OUTPUT_TRUNCATED')
+        self.assertEqual(caught.exception.usage, dict(total_tokens=2100))
+        self.assertIs(caught.exception.has_output_text, True)
+
+    def test_request_failure_explains_timeout_and_network_failure(self):
+        """模型请求失败时区分超时与网络连接失败，且不暴露底层异常正文。"""
+        configuration = AgentConfiguration()
+        configuration.model.enabled = True
+        configuration.model.base_url = 'http://127.0.0.1:1/v1'
+        configuration.model.model = 'explicit-test-fixture'
+        for failure, expected in ((TimeoutError('private timeout'), 'MODEL_TIMEOUT'),
+                                  (URLError(TimeoutError('private timeout')), 'MODEL_TIMEOUT'),
+                                  (URLError('private network detail'), 'MODEL_NETWORK_ERROR')):
+            with self.subTest(expected=expected), patch('backend.agent_model.build_opener') as opener:
+                opener.return_value.open.side_effect = failure
+                with self.assertRaises(ServiceError) as caught:
+                    MessageModel(configuration).complete([dict(role='user', content='测试')], [])
+            self.assertEqual(caught.exception.code, expected)
+            opener.return_value.open.assert_called_once()
+            self.assertNotIn('private', caught.exception.message)
 
     def test_deepseek_final_round_requests_json_without_changing_tool_protocol(self):
         """DeepSeek 最终输出启用 JSON 模式，工具续轮和其他兼容接口保持原协议。"""

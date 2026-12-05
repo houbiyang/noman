@@ -1,6 +1,6 @@
 {
   "schema_version": "qinglan-software-capacity-v1",
-  "release_id": "qinglan-local-test-capacity-2026-11-14-v1",
+  "release_id": "qinglan-local-test-capacity-2026-11-22-v2",
   "scope": "local_battle_test_only",
   "rulebook_anchor": "main-4-1",
   "unit_types": ["recon", "ground", "support"],

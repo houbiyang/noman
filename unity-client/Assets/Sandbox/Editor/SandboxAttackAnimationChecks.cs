@@ -45,6 +45,10 @@ namespace Qiongtu.Sandbox.Editor
             e.at = 120; view.unit_interactions.elapsed_seconds = 90;
             Check(cursor.Read(view).Length == 0, "future event not rendered"); e.at = 5;
 
+            var fivepoint = new SandboxServerView {
+                role = "host", context = view.context, fivepoint = new SandboxFivepointView()
+            };
+
             var root = new GameObject("Isolated production attack acceptance");
             RenderTexture texture = null; Texture2D image = null;
             try
@@ -69,6 +73,13 @@ namespace Qiongtu.Sandbox.Editor
                 view.unit_interactions.elapsed_seconds = 0; fx.Apply(view);
                 view.unit_interactions.elapsed_seconds = 60; fx.Apply(view); fx.Apply(view);
                 Check(fx.ActiveShots == 1, "world adapter queues authority only once");
+                fx.Apply(fivepoint);
+                Check(fx.ActiveShots == 0, "切换席位后清空上一条弹迹");
+                fivepoint.fivepoint.second = 5;
+                fivepoint.attack_events = new[] { e };
+                fx.Apply(fivepoint);
+                fx.Apply(fivepoint);
+                Check(fx.ActiveShots == 1, "五点帧在步末播放炮弹，重复刷新只播放一次");
                 var shots = (IList)typeof(SandboxAttackPlayback).GetField("shots",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(fx);
                 object shot = shots[0]; var timeField = shot.GetType().GetField("start");
                 timeField.SetValue(shot, Time.time - .32f); Call(fx,"Update");
@@ -94,7 +105,10 @@ namespace Qiongtu.Sandbox.Editor
                     RenderTexture.active=previous; Object.DestroyImmediate(image); image=null;
                 };
                 capture("projectile");
+                var caption = shot.GetType().GetField("impactCaption");
+                Check(caption.GetValue(shot) == null, "弹丸飞行途中不提前显示伤害数值");
                 timeField.SetValue(shot, Time.time - .79f); Call(fx,"Update"); Call(b,"LateUpdate"); capture("impact");
+                Check((string)caption.GetValue(shot) == "−16   84 HP", "命中时显示本发伤害与剩余耐久");
                 Check(!b.Destroyed, "nonlethal hit does not destroy actor");
                 b.Hit(true); Call(b,"LateUpdate"); Check(b.Destroyed,"lethal hit applies visual wreck state");
                 b.SetDestroyed(false); Call(b,"LateUpdate"); Check(!b.Destroyed,"new life/rewind can clear wreck pose");

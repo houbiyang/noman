@@ -1,15 +1,18 @@
 """总册新增闭环的独立预期，模型替身不构成真实模型或真实地图验收。"""
 
 from copy import deepcopy
+from io import BytesIO
 import json
 from threading import Lock
 import time
 import unittest
+from unittest.mock import patch
 
 from backend import fivepoint_engine as engine
 from backend.agent_contracts import AgentConfiguration
 from backend.fivepoint_parameters import RuleViolation
-from backend.fivepoint_planning import run_round
+from backend.fivepoint_planning import decode_tasks, run_round
+from backend.runtime import ServiceError
 from backend.fivepoint_playback import start_or_resume
 from backend.fivepoint_tasks import accept_independent
 from backend.tests.test_fivepoint_engine import fixture, location, plan, step, FixtureGeometry
@@ -110,6 +113,19 @@ class RuleCompletionTests(unittest.TestCase):
         self.assertEqual([item['task_id'] for item in accepted], ['third'])
         self.assertEqual(len(rejected), 2)
 
+    def test_submit_reports_direct_conflict_and_blocked_predecessor(self):
+        """冲突任务可定位到对方，后继回执保留直接前置编号。"""
+        tasks = [task('first'), task('second'), task('follow', 'red-1', depends_on=['first'])]
+        state = fixture()
+        with self.assertRaisesRegex(RuleViolation, 'first.*second'):
+            engine.submit_plan(state, 'red', {}, state['step'], tasks=tasks)
+        self.assertFalse(state['pending_plans'])
+        accepted, rejected = accept_independent(state, 'red', tasks)
+        self.assertFalse(accepted)
+        receipts = {receipt['task_id']: receipt for receipt in rejected}
+        self.assertIn('second', receipts['first']['conflict_detail'])
+        self.assertEqual(receipts['follow']['blocked_by'], ['first'])
+
     def test_empty_ammo_branch_completes_service_before_resuming(self):
         state = fixture()
         engine.spend(state, state['units'][0], 'ammo', 60)
@@ -132,7 +148,7 @@ class RuleCompletionTests(unittest.TestCase):
             def movement_service_energy_cost(self, unit, movement, own_view):
                 """本测试单调返营段的最大成本位于起点。"""
                 return self.service_energy_cost(unit, own_view)
-        state = fixture()
+        state = fixture(blue_x=3000)
         camp = next(item for item in state['frozen']['camps'] if item['camp_id'] == 'red-ground')
         camp['position'] = location(0)
         state['frozen_hash'] = engine.digest(state['frozen'])
@@ -156,7 +172,7 @@ class RuleCompletionTests(unittest.TestCase):
     def test_patrol_waypoint_cursor_survives_restore_until_deadline(self):
         patrol = task('patrol', action='patrol', deadline_second=20)
         patrol['order']['waypoints'] = [location(20), location(0)]
-        state = step(adopt(fixture(), [patrol]))
+        state = step(adopt(fixture(blue_x=3000), [patrol]))
         self.assertEqual(state['units'][0]['position']['xy'], ['20', '0'])
         self.assertEqual(state['tasks']['red'][0]['waypoint_index'], 1)
         state = step(json.loads(json.dumps(state)))
@@ -180,6 +196,39 @@ class RuleCompletionTests(unittest.TestCase):
 class PlanningCompletionTests(unittest.TestCase):
     """模型替身验证同步屏障与私有输入，测试不会调用远端接口。"""
 
+    def test_truncated_reply_uses_shared_repair_and_counts_consumed_tokens(self):
+        """截断占用原有修复次数及用量，再次截断时共同轮失败。"""
+        for repeat in (False, True):
+            calls, lock = {}, Lock()
+
+            class TruncatedOnce:
+                """按阵营固定注入可计量的截断响应。"""
+                def __init__(self, configuration):
+                    """无需网络或私有配置。"""
+
+                def complete(self, messages, tools, remaining_tokens=None):
+                    """首次请求截断，随后返回完整空任务列表。"""
+                    payload = json.loads(messages[1]['content'])
+                    side = payload['view']['units'][0]['side']
+                    with lock:
+                        calls[side] = calls.get(side, 0) + 1
+                        first = calls[side] == 1
+                    if first or repeat:
+                        error = ServiceError(422, 'MODEL_OUTPUT_TRUNCATED', '截断测试')
+                        error.usage = dict(total_tokens=100)
+                        raise error
+                    return dict(content='{"tasks":[]}'), dict(total_tokens=1)
+
+            result = run_round(fixture(), {side: AgentConfiguration() for side in ('red', 'blue')}, TruncatedOnce)
+            if repeat:
+                self.assertEqual(result['phase'], 'technical_pause')
+                self.assertEqual(calls, {'red': 4, 'blue': 4})
+            else:
+                self.assertEqual(result['phase'], 'paused')
+                for side in ('red', 'blue'):
+                    self.assertEqual(result['planning_feedback'][side]['repairs'], 1)
+                    self.assertEqual(result['planning_feedback'][side]['tokens'], 104)
+
     def model_factory(self, *, malformed=False, slow=False):
         """构造可控回应，用锁记录并发调用而不读取凭据。"""
         lock, seen = Lock(), []
@@ -199,7 +248,12 @@ class PlanningCompletionTests(unittest.TestCase):
                 if malformed and sequence == 1:
                     return dict(content='不是JSON'), dict(total_tokens=1)
                 own = payload['view']['units'][0]['unit_id']
-                return dict(content=json.dumps(dict(tasks=[task('wait', own)]))), dict(total_tokens=1)
+                report = dict(tasks=[task('wait', own)])
+                if 'eligible_requests' in payload:
+                    report['supply_requests'] = []
+                if payload.get('role') == 'support':
+                    report['request_responses'] = []
+                return dict(content=json.dumps(report)), dict(total_tokens=1)
         return FakeModel, seen
 
     def test_both_sides_share_time_and_only_private_inputs(self):
@@ -229,6 +283,81 @@ class PlanningCompletionTests(unittest.TestCase):
         saved = json.dumps(result, sort_keys=True)
         time.sleep(0.1)
         self.assertEqual(json.dumps(result, sort_keys=True), saved)
+
+    def test_strict_report_checks_fields_before_publishing_requests(self):
+        """格式错误时不发布任何请求；合法坐标数组仍沿用原契约。"""
+        valid = task('move', action='move')
+        valid['order']['destination'] = dict(xy=[200, 80], layer='ground')
+        self.assertEqual(decode_tasks(json.dumps(dict(tasks=[valid]))), [valid])
+        for body in ('```json\n{"tasks":[]}\n```', '{"tasks":[],"tasks":[]}',
+                     '{"tasks":[null]}', '{"tasks":[],"unknown":0}',
+                     json.dumps(dict(tasks=[dict(valid, duration_steps="1")])),
+                     json.dumps(dict(tasks=[dict(valid, unexpected=True)])),
+                     '{"tasks":[{"order":{"action":"wait","action":"move"}}]}'):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                decode_tasks(body)
+        demand = dict(unit_id='test', category='energy')
+        published = [demand]
+        with self.assertRaises(ValueError):
+            decode_tasks('{"tasks":[1],"supply_requests":[]}', requests=published, eligible=[demand])
+        self.assertEqual(published, [demand])
+
+    def test_required_output_fields_follow_role_even_without_requests(self):
+        """无任务也须显式返回所属角色的全部顶层字段。"""
+        for required, body, valid in (
+                (True, '{"tasks":[],"supply_requests":[]}', True),
+                (True, '{"tasks":[]}', False),
+                (True, '{"supply_requests":[]}', False),
+                (True, '{"tasks":[],"supply_requests":null}', False),
+                (False, '{"tasks":[]}', True),
+                (False, '{"tasks":[],"supply_requests":[]}', False)):
+            options = dict(requests=[], eligible=[]) if required else {}
+            with self.subTest(required=required, body=body):
+                if valid:
+                    self.assertEqual(decode_tasks(body, **options), [])
+                else:
+                    with self.assertRaises(ValueError):
+                        decode_tasks(body, **options)
+
+    def test_empty_truncated_support_reply_recovers_through_actual_message_adapter(self):
+        """以空正文截断回包复现保障组失败，验证原有一次修复和实际请求参数。"""
+        state = fixture()
+        state['frozen']['control_mode'] = 'auto'
+        config = AgentConfiguration()
+        config.model.enabled = True
+        config.model.base_url = 'https://api.deepseek.com'
+        config.model.model = 'deepseek-flash'
+        config.model.api_key = 'test-only'
+        config.model.reasoning_effort = 'low'
+        support_attempts = []
+
+        def respond(request, timeout):
+            """模拟官方消息响应，不连接外部服务。"""
+            body = json.loads(request.data)
+            self.assertEqual(body['thinking'], dict(type='disabled'))
+            self.assertEqual(body['response_format'], dict(type='json_object'))
+            self.assertNotIn('reasoning_effort', body)
+            messages = body['messages']
+            payload = json.loads(messages[1]['content'])
+            cut = False
+            if payload['view']['units'][0]['side'] == 'red' and '游戏的support。' in messages[0]['content']:
+                self.assertEqual(len(messages), 2)
+                support_attempts.append(payload['format_error'] is not None)
+                cut = len(support_attempts) == 1
+            report = dict(tasks=[], supply_requests=[]) if 'eligible_requests' in payload else dict(tasks=[])
+            if payload['role'] == 'support':
+                report['request_responses'] = []
+            choice = dict(message=dict(content='' if cut else json.dumps(report)), finish_reason='length' if cut else 'stop')
+            return BytesIO(json.dumps(dict(choices=[choice], usage=dict(total_tokens=5))).encode())
+
+        with patch('backend.agent_model.build_opener') as opener:
+            opener.return_value.open.side_effect = respond
+            result = run_round(state, dict(red=config, blue=config))
+        self.assertEqual(support_attempts, [False, True])
+        self.assertEqual(result['phase'], 'paused')
+        self.assertEqual(result['planning_feedback']['red']['repairs'], 1)
+        self.assertEqual(result['planning_feedback']['red']['tokens'], 25)
+        self.assertEqual(result['planning_feedback']['blue']['calls'], 4)
 
 
 if __name__ == '__main__':

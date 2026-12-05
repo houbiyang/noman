@@ -16,11 +16,18 @@ namespace Qiongtu.Sandbox
                 SetText("deploymentStageDetail", "本轮60仿真秒 · 红蓝分别锁定 → 主持人统一结算 → 动画回放");
                 return;
             }
-            string phase = serverMode ? serverClient?.View?.clock?.phase : null;
+            var view = serverMode ? serverClient?.View : null;
+            string phase = view?.clock?.phase;
             bool unconfirmed = serverMode && string.IsNullOrEmpty(phase);
             bool preparing = serverMode ? phase == "preparing" : (projection?.step ?? 0) == 0;
             banner.EnableInClassList("hidden", !preparing && !unconfirmed);
             SetText("deploymentStageTitle", unconfirmed ? "阶段待确认" : "部署阶段");
+            if (preparing && view?.ruleset?.rule_version == "qinglan-fivepoint-custom-v1.1")
+            {
+                int receipts = view.attack_events?.Length ?? 0;
+                SetText("deploymentStageDetail", $"请完成兵营和单位部署。当前席位交战回执 {receipts} 条。");
+                return;
+            }
             SetText("deploymentStageDetail", unconfirmed
                 ? "正在核对后端阶段；请等待连接恢复，不会自动开始战斗。"
                 : serverMode

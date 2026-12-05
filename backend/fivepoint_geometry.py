@@ -82,6 +82,10 @@ class RuleGeometry:
         """返回拟执行整段路径上的最大服务成本；未知不得用终点或零替代。"""
         return None
 
+    def recon_range(self, observer: dict):
+        """返回该地图可供回放显示的无人机观察半径；未提供时保留未知。"""
+        return None
+
     def can_observe(self, observer: dict, target: dict) -> bool:
         """检查同一规则步当前观察；适配器必须核对状态、森林、距离和实体射线。"""
         require(False, "MAP_NOT_VERIFIED", "观察几何尚未通过验收")

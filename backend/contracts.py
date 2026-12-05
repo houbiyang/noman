@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
 
 Role = Literal["host", "red", "blue"]
@@ -20,7 +20,7 @@ class StrictModel(BaseModel):
 
 
 class CreateGame(StrictModel):
-    """创建明确标记的本机演示局；正式模式在当前范围内不可执行。"""
+    """创建本机对局外壳；选择总册时先准备，正式执行仍须通过地图发布校验。"""
 
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
     task_type: TaskType = "patrol"
@@ -28,6 +28,8 @@ class CreateGame(StrictModel):
     spatial_test: StrictBool = False
     unit_interactions: StrictBool = False
     victory_mode: Literal["none", "war_goals", "qinglan_control"] = "none"
+    ruleset: Literal['qinglan-fivepoint-custom-v1.1'] | None = None
+    manual_battle: StrictBool = False
     scenario_version_id: UUID | None = None
     rule_version_id: UUID | None = None
 
@@ -110,10 +112,22 @@ class MovementOrder(StrictModel):
     """按版本化测试规则安排移动；部署试走使用独立资源和推进入口。"""
 
     unit_id: str = Field(min_length=1, max_length=40)
-    mode: Literal["move", "fast_move", "reverse_move", "stop_move", "return_to_barracks", "reset_test_energy", "deploy_start"] = "move"
+    mode: Literal["move", "fast_move", "reverse_move", "stop_move", "return_to_barracks", "reset_test_energy",
+                  "deploy_start", "transfer_test_energy"] = "move"
     position: Position | None = None
     waypoints: list[Position] = Field(default_factory=list, max_length=7)
     formation: StrictBool = False
+    target_unit_id: str | None = Field(default=None, min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def validate_test_transfer(self):
+        """限定测试能源交接仅接收两个单位编号。"""
+        if self.mode == "transfer_test_energy":
+            if not self.target_unit_id or self.position or self.waypoints or self.formation:
+                raise ValueError("测试能源交接只接受供方和接收单位编号")
+        elif self.target_unit_id is not None:
+            raise ValueError("只有测试能源交接可以指定接收单位")
+        return self
 
 
 class DeploymentMovementStep(StrictModel):
@@ -292,6 +306,13 @@ class FivepointTask(StrictModel):
     branches: list[FivepointBranch] = Field(default_factory=list, max_length=2)
 
 
+class FivepointPointCommand(StrictModel):
+    """玩家为本方出场单位填写的一条公开据点指令。"""
+
+    unit_id: str = Field(min_length=1, max_length=40)
+    text: str = Field(min_length=1, max_length=300)
+
+
 class SubmitFivepointPlan(StrictModel):
     """同一共同规划边界的本方方案；空动作字典是显式待命方案。"""
 
@@ -301,12 +322,15 @@ class SubmitFivepointPlan(StrictModel):
     cancel_task_ids: list[str] = Field(default_factory=list, max_length=1000)
     orders: dict[str, FivepointOrder] = Field(default_factory=dict, max_length=1000)
     tasks: list[FivepointTask] | None = Field(default=None, max_length=1000)
+    point_commands: list[FivepointPointCommand] | None = Field(default=None, min_length=1, max_length=1000)
 
 
 class EnableFivepoint(StrictModel):
     """准备阶段冻结操作模式，默认保留本方人工确认。"""
 
     control_mode: Literal['manual', 'auto'] = 'manual'
+    persistent_tasks: StrictBool = False
+    preflight_token: str | None = Field(default=None, min_length=1, max_length=2048)
 
 
 class FivepointPlanningRequest(StrictModel):
@@ -346,4 +370,4 @@ class KnowledgeQuery(StrictModel):
     """只允许问题与明确版本；禁止注入阵营、地址、历史和世界状态。"""
 
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2000)]
-    knowledge_version: Annotated[str, StringConstraints(pattern=r"^conquest-v1-[0-9]{8}(?:-[a-z0-9-]+)?$", max_length=100)]
+    knowledge_version: Annotated[str, StringConstraints(pattern=r"^(?:conquest-v1-[0-9]{8}(?:-[a-z0-9-]+)?|qinglan-fivepoint-custom-v1\.1)$", max_length=100)]

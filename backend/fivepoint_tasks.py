@@ -102,11 +102,10 @@ def validate_tasks(state: dict, side: str, tasks: list) -> list:
             if other is task or other.get("unit_id") != unit_id:
                 continue
             require(other["task_id"] in ancestors[identity] or identity in ancestors[other["task_id"]],
-                    "TASK_UNIT_CONFLICT", "同一单位的任务须明确先后依赖")
+                    "TASK_UNIT_CONFLICT", f"任务 {identity} 与 {other['task_id']} 同属 {unit_id}，缺少先后依赖")
         normalized.append(dict(**deepcopy(task), status="queued", active_steps=0, completed_step=None, reason=None))
     roots = {task['unit_id']: execution_order(task['order'])
              for task in normalized if not task.get('depends_on')}
-    check_orders(state, side, roots)
     for index, task in enumerate(normalized):
         for other in normalized[index + 1:]:
             if (task['unit_id'] == other['unit_id'] or task['task_id'] in ancestors[other['task_id']]
@@ -118,7 +117,13 @@ def validate_tasks(state: dict, side: str, tasks: list) -> list:
                 for second_order in alternatives[1]:
                     possible_orders = {candidate['unit_id']: execution_order(order)
                                        for candidate, order in ((task, first_order), (other, second_order))}
-                    check_orders(state, side, possible_orders)
+                    try:
+                        check_orders(state, side, possible_orders)
+                    except RuleViolation as error:
+                        if error.code != 'SERVICE_CONFLICT':
+                            raise
+                        raise RuleViolation(error.code, f"任务 {task['task_id']} 与 {other['task_id']} 冲突。{error}") from error
+    check_orders(state, side, roots)
     return normalized
 
 
@@ -170,6 +175,7 @@ def accept_independent(state: dict, side: str, tasks: list) -> tuple:
             for dependency in dependencies:
                 ancestors[identity].update(ancestors[dependency])
     accepted = [item for identity, item in normalized.items() if identity in ancestors]
+    conflict_details = {}
     for index, item in enumerate(accepted):
         for other in accepted[index + 1:]:
             if item['task_id'] in ancestors[other['task_id']] or other['task_id'] in ancestors[item['task_id']]:
@@ -179,13 +185,24 @@ def accept_independent(state: dict, side: str, tasks: list) -> tuple:
                 validate_tasks(state, side, pair)
             except RuleViolation as error:
                 rejected[item['task_id']] = rejected[other['task_id']] = error.code
+                for identity in (item['task_id'], other['task_id']):
+                    conflict_details.setdefault(identity, str(error))
     for identity, predecessors in ancestors.items():
         if predecessors.intersection(rejected):
             rejected[identity] = 'TASK_DEPENDENCY_INVALID'
     accepted = [item for item in accepted if item['task_id'] not in rejected]
     validate_tasks(state, side, accepted)
-    return accepted, [dict(task_id=identity, code=code) if isinstance(identity, str) else dict(task_index=identity, code=code)
-                      for identity, code in rejected.items()]
+    receipts = []
+    for identity, code in rejected.items():
+        receipt = dict(task_id=identity) if isinstance(identity, str) else dict(task_index=identity)
+        receipt['code'] = code
+        if identity in conflict_details:
+            receipt['conflict_detail'] = conflict_details[identity]
+        if code == 'TASK_DEPENDENCY_INVALID' and identity in normalized:
+            receipt['blocked_by'] = [dependency for dependency in normalized[identity].get('depends_on', [])
+                                     if dependency in rejected or dependency not in normalized]
+        receipts.append(receipt)
+    return accepted, receipts
 
 
 def branch_order(state: dict, task: dict, unit: dict, geometry) -> dict:
@@ -257,7 +274,8 @@ def finish(state: dict, active: dict, initially_active: set, transitioning: dict
     """依据实际归属、位置、账户或状态变化完成任务；等待不伪装成功。"""
     from backend.fivepoint_engine import alive
     units = {unit['unit_id']: unit for unit in state['units']}
-    boundary_step = state['step'] + 1
+    from backend.fivepoint_clock import next_step
+    boundary_step = next_step(state)
     for side, selections in active.items():
         tasks = {task['task_id']: task for task in state['tasks'][side]}
         for identity, task_id in selections.items():

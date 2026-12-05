@@ -89,7 +89,8 @@ def service_readiness():
         raise ValueError('后端未就绪或仍运行旧代码')
     with opener.open('http://127.0.0.1:18766/agents', timeout=5) as response:
         page = response.read().decode('utf-8')
-    if '__AGENT_API_BASE__' in page or '__AGENT_MAP_HASH__' in page or '启动四角色规划' not in page:
+    if ('__AGENT_API_BASE__' in page or '__AGENT_MAP_HASH__' in page or '__AGENT_CAPTURE_LAYOUT_SHA256__' in page
+            or '红蓝双方智能体状态' not in page or '配置 AI 服务' not in page):
         raise ValueError('工作台未正确生成')
     return dict(runtime_revision=AGENT_RUNTIME_REVISION, workbench_url='http://127.0.0.1:18766/agents')
 

@@ -85,17 +85,24 @@ namespace Qiongtu.Sandbox
             {
                 if (!road.isBridge) continue;
                 SandboxMapPoint a = Array.Find(data.nodes, n => n.id == road.startId), b = Array.Find(data.nodes, n => n.id == road.endId);
-                Vector2 start = new Vector2(a.x, a.z), end = new Vector2(b.x, b.z), direction = end - start;
-                int minX = Mathf.Max(0, (int)((Mathf.Min(a.x, b.x) - road.width) / Cell));
-                int maxX = Mathf.Min(columns - 1, (int)((Mathf.Max(a.x, b.x) + road.width) / Cell));
-                int minZ = Mathf.Max(0, (int)((Mathf.Min(a.z, b.z) - road.width) / Cell));
-                int maxZ = Mathf.Min(rows - 1, (int)((Mathf.Max(a.z, b.z) + road.width) / Cell));
+                OpenBridgeDeck(new Vector2(a.x, a.z), new Vector2(b.x, b.z), road.width);
+            }
+            foreach (SandboxMapFactory.ShortBridge bridge in SandboxMapFactory.GetShortBridges(data))
+                OpenBridgeDeck(bridge.Start, bridge.End, bridge.Width);
+
+            void OpenBridgeDeck(Vector2 start, Vector2 end, float width)
+            {
+                Vector2 direction = end - start;
+                int minX = Mathf.Max(0, (int)((Mathf.Min(start.x, end.x) - width) / Cell));
+                int maxX = Mathf.Min(columns - 1, (int)((Mathf.Max(start.x, end.x) + width) / Cell));
+                int minZ = Mathf.Max(0, (int)((Mathf.Min(start.y, end.y) - width) / Cell));
+                int maxZ = Mathf.Min(rows - 1, (int)((Mathf.Max(start.y, end.y) + width) / Cell));
                 for (int z = minZ; z <= maxZ; z++) for (int x = minX; x <= maxX; x++)
                 {
                     Vector2 point = new Vector2((x + .5f) * Cell, (z + .5f) * Cell);
                     float t = Vector2.Dot(point - start, direction) / direction.sqrMagnitude;
                     if (t < 0 || t > 1) continue;
-                    if (Vector2.Distance(point, start + direction * t) < road.width / 2 - .6f) blocked[z * columns + x] = false;
+                    if (Vector2.Distance(point, start + direction * t) < width / 2 - .6f) blocked[z * columns + x] = false;
                 }
             }
         }
@@ -127,25 +134,41 @@ namespace Qiongtu.Sandbox
         private int Index(Vector3 p)=>p.x<0||p.z<0||p.x>=columns*Cell||p.z>=rows*Cell?-1:(int)(p.z/Cell)*columns+(int)(p.x/Cell);
         private Vector3 Point(int index)=>SandboxWorld.Surface((index%columns+.5f)*Cell,(index/columns+.5f)*Cell)+Vector3.up*.08f;
         public bool IsWalkable(Vector3 point) { int index=Index(point);return index>=0&&!IsBlocked(index); }
-        public List<Vector3> FindPath(Vector3 start, Vector3 end)
+        public List<Vector3> FindPath(Vector3 start, Vector3 end, int searchLimit = int.MaxValue)
         {
             int from=Index(start),to=Index(end); if(from<0||to<0||IsBlocked(to))return null;
             // 十二公里地图有 1600 万格；短程兵营出兵只记录实际搜索过的格子。
             var cost=new Dictionary<int,float>();var parent=new Dictionary<int,int>();var closed=new HashSet<int>();
-            cost[from]=0;var open=new List<int>{from};
+            var open = new SortedSet<(float score, int order, int cell)>();
+            int insertionOrder = 0;
+            int targetX = to % columns, targetZ = to / columns;
+            float Estimate(int x, int z)
+            {
+                int horizontal = Mathf.Abs(x - targetX), vertical = Mathf.Abs(z - targetZ);
+                if (searchLimit == int.MaxValue) return new Vector2(horizontal, vertical).magnitude;
+                return Mathf.Max(horizontal, vertical) + .414214f * Mathf.Min(horizontal, vertical);
+            }
+            cost[from] = 0;
+            open.Add((Estimate(from % columns, from / columns), insertionOrder++, from));
             int[] dx={-1,0,1,-1,1,-1,0,1},dz={-1,-1,-1,0,0,1,1,1};
             while(open.Count>0)
             {
-                int best=0;float score=float.PositiveInfinity;
-                for(int i=0;i<open.Count;i++){int n=open[i];float h=cost[n]+Vector2.Distance(new Vector2(n%columns,n/columns),new Vector2(to%columns,to/columns));if(h<score){score=h;best=i;}}
-                int current=open[best];open.RemoveAt(best);if(current==to)break;if(!closed.Add(current))continue;
+                var entry = open.Min;
+                open.Remove(entry);
+                int current = entry.cell;
+                if (current == to) break;
+                if (!closed.Add(current)) continue;
+                if (closed.Count > searchLimit) return null;
                 int x=current%columns,z=current/columns;
                 for(int i=0;i<8;i++)
                 {
                     int nx=x+dx[i],nz=z+dz[i];if(nx<0||nx>=columns||nz<0||nz>=rows)continue;int next=nz*columns+nx;
                     if(closed.Contains(next)||IsBlocked(next)||(dx[i]!=0&&dz[i]!=0&&(IsBlocked(z*columns+nx)||IsBlocked(nz*columns+x))))continue;
                     float value=cost[current]+(dx[i]!=0&&dz[i]!=0?1.414214f:1);
-                    if(cost.TryGetValue(next,out float knownCost)&&value>=knownCost)continue;cost[next]=value;parent[next]=current;open.Add(next);
+                    if (cost.TryGetValue(next, out float knownCost) && value >= knownCost) continue;
+                    cost[next] = value;
+                    parent[next] = current;
+                    open.Add((value + Estimate(nx, nz), insertionOrder++, next));
                 }
             }
             if(to!=from&&!parent.ContainsKey(to))return null;

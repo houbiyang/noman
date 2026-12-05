@@ -1,3 +1,23 @@
+## 2026-11-17：五点地图发布与冻结入口
+
+准备局的主持人可在协同工作台点击“校验并发布地图”；直接点击“冻结并启用五点规则”也会在地图未发布时先请求验收。新接口为 `GET/POST /api/v1/games/{game_id}/fivepoint/map-release`。GET向已授权席位提供公开地图检查报告；POST仅允许准备阶段主持人执行，不修改双方部署、确认状态或模型配置。发布失败返回409和逐项证据，全部通过后才允许冻结。地图、五点配置、规则语义及适配器实现变化会使报告失效。
+
+`fivepoint-map.json` 是从当前显示三角面编制的规则候选；文件存在或填写布尔值不能证明发布成功。真实地图的桥头、完整占地、支撑层、森林、道路、五点路线、独立接近路线和到达时间都由 `fivepoint_map_release.py` 核验，报告原子保存至 `Verification/fivepoint-map-release.json`。运行时使用 `fivepoint_map_runtime.py`，不采用旧测试导航网格，也不加载测试夹具。
+
+用户于2026-11-17明确允许修复正式通行几何及接入路线。`fivepoint-navigation.json` 从原地形三角面生成共同支撑网格，消除绘制抬升与不同细分造成的假台阶；桥面保持原高程。公开道路调整在 `fivepoint-access-repair.json` 中记录，包含对等接入、必要绕行和转弯面。`fivepoint_route_graph.py` 拆分实际道路交点、合并重复节点并核对部署边界。陡坡、建筑阻挡路段明确列为禁行；发布资格由五点实际通路、独立路线与公平检查决定，不通过删除建筑或放宽坡度限制取得。原显示定义、显示几何、建筑、桥梁与五点坐标保持不变。
+
+```powershell
+# 仅在候选文件不存在时编制；不会覆盖人工编制或改动显示地图。
+python -X utf8 -m backend.fivepoint_map_release --prepare
+# 重新生成已授权的正式通行网格和公开接入候选；不修改玩家快照。
+python -X utf8 -m backend.fivepoint_navigation_repair
+python -X utf8 -m backend.fivepoint_map_release --rebuild
+# 验收并保存当前地图的真实发布结果；未通过返回非零退出码。
+python -X utf8 -m backend.fivepoint_map_release --publish
+```
+
+发布通过后，冻结仍逐局检查玩家实际部署：双方三类兵营、60米完整占地、服务与停靠锚点、部署区域、静态障碍、计分区隔离及单位初始占地。失败保留准备阶段。地图可发布、某局部署合法、当前规则完整整局验收是三个独立结论，不能互相替代。
+
 ## 2026-11-06：当前青岚驻守自动计分
 
 默认本机网页新开局采用 `victory_mode:"qinglan_control"`，必须同时启用 `spatial_test:true` 和 `is_demo:true`。沿用60步仿真，在20/40/60分钟按三个指定点位400米内的有效地面/支援单位自动结算，权重1/2/3，满分18；双方驻守同点不计分，末阶段平分为平局。20/40分钟暂停，60分钟结束并事务归档；不允许主持人手填此模式分数。
@@ -293,11 +313,11 @@ Remove-Item Env:BATTLE_DATABASE_URL
 
 ## 模型与检索接入边界
 
-DeepSeek 适配位于 `deepseek_client.py`，使用官方 Chat Completions 接口，默认模型标识为 `deepseek-flash`。密钥只读取后端 `DEEPSEEK_API_KEY` 环境变量；缺失、网络失败、空 JSON 或截断响应都不会变成成功建议。当前仅使用模拟响应测试了适配层，尚未进行真实付费调用。实际模型名、版本、用量和错误需在 AI 运行记录中持久化后才能进入完整闭环。接口依据见 [DeepSeek 官方首次调用说明](https://api-docs.deepseek.com/api/responses)与[JSON 输出说明](https://api-docs.deepseek.com/guides/json_mode/)。
+DeepSeek 适配位于 `deepseek_client.py`，使用官方 Chat Completions 接口，默认模型标识为 `deepseek-flash`。工作台支持直接填写本方 API 密钥，密钥只写入本机私有配置并在读取接口中脱敏，旧配置仍兼容 `DEEPSEEK_API_KEY` 环境变量。缺失、网络失败、空 JSON 或截断响应都不会变成成功建议。当前仅使用模拟响应测试了适配层，尚未进行真实付费调用。实际模型名、版本、用量和错误需在 AI 运行记录中持久化后才能进入完整闭环。接口依据见 [DeepSeek 官方首次调用说明](https://api-docs.deepseek.com/api/responses)与[JSON 输出说明](https://api-docs.deepseek.com/guides/json_mode/)。
 
 本地 embedding 选择 `BAAI/bge-small-zh-v1.5` 作为本机中文资料的候选模型，维度 512。`local_embeddings.py` 仅从显式本地目录加载 `model.safetensors`，不会自动下载；用权重、分词器和嵌套推理配置等本地文件的 SHA-256 指纹隔离索引空间。对应可选推理依赖写在 `requirements-embeddings.txt`，当前尚未安装，也未取得真实模型文件。模型资料见 [BAAI 模型页](https://huggingface.co/BAAI/bge-small-zh-v1.5)和 [Sentence Transformers 加载接口](https://www.sbert.net/docs/package_reference/sentence_transformer/model.html)。
 
-接入时，在启动后端的同一个 PowerShell 会话中设置 `DEEPSEEK_API_KEY` 和 `BATTLE_EMBEDDING_MODEL_DIR`；密钥只保留在本机环境中，不写入仓库，也不要粘贴到聊天。模型目录应为已下载的 `BAAI/bge-small-zh-v1.5` 本地文件夹，至少包含 `model.safetensors` 与 `config.json`。模型文件与资料样例就绪后，再安装 `requirements-embeddings.txt` 并执行真实推理、检索与引用验证。健康检查中的 `embedding_files_present` 只表示文件存在，不代表推理依赖或索引已经可用。
+接入时可以直接在工作台填写 API 密钥，也可以在启动后端的同一个 PowerShell 会话中设置 `DEEPSEEK_API_KEY` 和 `BATTLE_EMBEDDING_MODEL_DIR`。模型目录应为已下载的 `BAAI/bge-small-zh-v1.5` 本地文件夹，至少包含 `model.safetensors` 与 `config.json`。模型文件与资料样例就绪后，再安装 `requirements-embeddings.txt` 并执行真实推理、检索与引用验证。健康检查中的 `embedding_files_present` 只表示文件存在，不代表推理依赖或索引已经可用。
 
 `rag.py` 目前只对传入的候选片段先执行对局、角色、审核状态和向量空间过滤，再校验原文哈希与计算相似度。它未连接资料导入、中文词法检索、pgvector 或实际引用页面；不能把其固定测试结果当成 RAG 效果验收。正式混合检索和引用还需资料目录、解析样例、索引发布及相关性标注。
 
@@ -321,6 +341,6 @@ python -m backend.portable test
 
 ## LightRAG 双私库只读检索（2026-11-10）
 
-新增 `POST /api/v1/games/{game_id}/knowledge/query`，请求仅为 `question`、`knowledge_version`，复用 Bearer 席位和对局鉴权。红／蓝只查本方实例，主持人拒绝；返回冻结原文证据而非最终指挥回答。全部返回 `planning_only=true`、`execution_authorized=false`，不改变当前青岚规则、固定建议或审批。
+`POST /api/v1/games/{game_id}/knowledge/query` 支持 `qinglan-fivepoint-custom-v1.1` 当前总册语料，也兼容历史 `conquest-v1-*` 版本。请求仅为 `question`、`knowledge_version`，复用 Bearer 席位和对局鉴权。红／蓝只查本方实例，主持人拒绝；返回冻结原文证据而非最终指挥回答。全部返回 `planning_only=true`、`execution_authorized=false`，不改变当前五点规则、固定建议或审批。
 
 部署、模型配置、`evidence_insufficient` 三态语义及真实验收缺项见 [说明文档](../docs/LightRAG双私有知识库配置与使用说明.md)。此条记录以当前实际模块为准，不表示上文历史候选 RAG 链路均已实现。模型未填、Docker 未启动时只可运行离线测试，不宣称真实知识库就绪。

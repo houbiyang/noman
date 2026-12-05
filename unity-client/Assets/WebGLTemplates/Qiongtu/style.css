@@ -16,3 +16,29 @@ button:hover { background: #526344; }
 button:focus-visible { outline: 2px solid #d7e2ad; outline-offset: 3px; }
 button:disabled { opacity: .5; cursor: wait; }
 #fullscreen { position: absolute; right: 12px; bottom: 34px; padding: 5px 10px; font-size: 12px; background: #142928dd; }
+#qiongtu-agent-dock {
+  position: absolute; top: min(118px, 22%); left: 20px; width: max-content; max-width: calc(100% - 16px);
+  color: #173c40; color-scheme: light; border: 1px solid #c8d8d7; border-radius: 10px;
+  background: #edf2f2; box-shadow: 0 5px 20px #09131555; overflow: hidden;
+}
+#qiongtu-agent-dock > summary {
+  padding: 8px 14px; background: #e8f5f2; font-size: 14px; font-weight: 600; cursor: grab;
+  touch-action: none; user-select: none;
+}
+#qiongtu-agent-dock[open] > summary { border-bottom: 1px solid #c8d8d7; }
+#qiongtu-agent-board {
+  display: block; width: min(900px, calc(100vw - 42px)); height: min(65vh, 640px);
+  border: 0; background: #edf2f2;
+}
+#qiongtu-agent-resize {
+  display: grid; place-items: center; position: absolute; right: 0; bottom: 0; width: 24px; height: 24px;
+  padding: 0; border: 0; border-radius: 6px 0 0 0; background: #d9ebe6; color: #245e58;
+  cursor: nwse-resize; touch-action: none;
+}
+#qiongtu-agent-resize::before {
+  content: ""; width: 9px; height: 9px; border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+}
+#qiongtu-agent-dock.is-adjusting > iframe { pointer-events: none; }
+#qiongtu-agent-dock.is-adjusting > summary { cursor: grabbing; }
+#qiongtu-agent-dock :is(summary, button):focus-visible { outline: 2px solid #216c61; outline-offset: -3px; }

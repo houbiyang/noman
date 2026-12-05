@@ -13,10 +13,12 @@ namespace Qiongtu.Sandbox
         private string scope;
         private double elapsed;
         public bool Reset { get; private set; }
+        /// <summary>下次读取时从新播放位置重新建立事件边界。</summary>
+        public void Invalidate() => scope = null;
         public SandboxAttackEvent[] Read(SandboxServerView view)
         {
             string next = view?.context == null ? "" : view.context.game_id + ":" + view.context.branch_id + ":" + view.role;
-            double now = view?.unit_interactions?.elapsed_seconds ?? 0;
+            double now = view?.fivepoint?.second ?? view?.unit_interactions?.elapsed_seconds ?? 0;
             Reset = next != scope || now < elapsed;
             if (Reset) { scope = next; elapsed = now; return Array.Empty<SandboxAttackEvent>(); }
             var ids = new HashSet<string>();
@@ -37,6 +39,7 @@ namespace Qiongtu.Sandbox
             public float start;
             public bool fired, hit;
             public Vector3 origin, end;
+            public string impactCaption;
         }
         private readonly SandboxAttackCursor cursor = new SandboxAttackCursor();
         private readonly List<Shot> shots = new List<Shot>();
@@ -47,6 +50,13 @@ namespace Qiongtu.Sandbox
         private Mesh sphere;
         private MaterialPropertyBlock block;
         private int used;
+        private GUIStyle impactStyle;
+        private SandboxCombatActor receiptActor;
+        private SandboxCombatActor receiptPartner;
+        private Vector3 receiptOrigin;
+        private bool receiptImpactPlayed;
+        private float receiptFlashAt;
+        private bool receiptRecoilPlayed;
         private Func<string, string, SandboxCombatActor> find;
         public int ActiveShots => shots.Count;
 
@@ -57,11 +67,13 @@ namespace Qiongtu.Sandbox
         }
         public void Apply(SandboxServerView view)
         {
+            if (view?.clock?.phase != "preparing") EndReceiptPreview();
             SandboxAttackEvent[] events = cursor.Read(view);
             if (cursor.Reset) Clear();
             if (events.Length == 0) return;
-            // Existing committed movement traces finish in .8s. Combat is a compressed post-settlement replay.
-            float start = Mathf.Max(Time.time + .85f, shots.Count == 0 ? 0 : shots.Max(s => s.start) + .8f);
+            // 五点步到达后为炮塔转向留出时间；旧回放还需等待同次提交的移动轨迹。
+            float start = view.fivepoint != null ? Time.time + .5f
+                : Mathf.Max(Time.time + .85f, shots.Count == 0 ? 0 : shots.Max(s => s.start) + .8f);
             double first = events[0].at;
             foreach (var e in events)
                 shots.Add(new Shot { value = e, start = start + (float)(e.at - first) * .09f });
@@ -71,10 +83,18 @@ namespace Qiongtu.Sandbox
 
         public void Clear()
         {
+            EndReceiptPreview();
             shots.Clear(); deaths.Clear();
             foreach (var obj in pool) if (obj) obj.SetActive(false);
             foreach (var obj in wrecks) if (obj) Destroy(obj);
             wrecks.Clear();
+        }
+
+        /// <summary>从新的观看位置重新同步事件和已有特效。</summary>
+        public void ResetPlayback()
+        {
+            cursor.Invalidate();
+            Clear();
         }
         private static Vector3 Position(SandboxAttackEndpoint endpoint)
         {
@@ -85,6 +105,7 @@ namespace Qiongtu.Sandbox
         {
             if (block == null) return;
             used = 0;
+            DrawReceiptPreview();
             foreach (var s in shots)
             {
                 float age = Time.time - s.start;
@@ -102,6 +123,8 @@ namespace Qiongtu.Sandbox
                 if (age >= .65f && !s.hit)
                 {
                     s.hit = true;
+                    if (s.value.amount > 0)
+                        s.impactCaption = $"−{s.value.amount:0.##}   {s.value.hp_after:0.##} HP";
                     if (target) target.Hit(s.value.lethal);
                     // A lethal enemy can disappear from current contacts immediately. Show only its frozen,
                     // legally witnessed wreck, never resolve its hidden current position.
@@ -133,6 +156,108 @@ namespace Qiongtu.Sandbox
             wrecks.RemoveAll(w => !w);
             foreach (var key in deaths.Keys.ToArray()) if (Time.time - deaths[key] > 8) deaths.Remove(key);
             for (int i = used; i < pool.Count; i++) pool[i].SetActive(false);
+        }
+
+        /// <summary>在已播放的命中位置浮动显示本发伤害和结算后的耐久。</summary>
+        private void OnGUI()
+        {
+            if (shots.Count == 0 || Event.current.type != EventType.Repaint) return;
+            Camera mapCamera = Camera.main;
+            if (!mapCamera) return;
+            impactStyle ??= new GUIStyle(GUI.skin.label) {
+                alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = 16
+            };
+            for (int index = 0; index < shots.Count; index++)
+            {
+                Shot shot = shots[index];
+                if (shot.impactCaption == null) continue;
+                float elapsed = Time.time - shot.start - .65f;
+                if (elapsed >= 1.8f) continue;
+                Vector3 screen = mapCamera.WorldToScreenPoint(shot.end);
+                if (screen.z <= 0 || !mapCamera.pixelRect.Contains(new Vector2(screen.x, screen.y))) continue;
+                int row = 0;
+                for (int previous = 0; previous < index; previous++)
+                    if (shots[previous].impactCaption != null && Time.time - shots[previous].start < 2.45f
+                        && shots[previous].value.target.life_id == shot.value.target.life_id) row++;
+                var bounds = new Rect(screen.x - 85, Screen.height - screen.y - 50 - elapsed * 18 - row * 22, 170, 22);
+                float alpha = Mathf.Clamp01((1.8f - elapsed) * 2);
+                impactStyle.normal.textColor = new Color(0, 0, 0, alpha);
+                GUI.Label(bounds, shot.impactCaption, impactStyle);
+                bounds.position -= Vector2.one;
+                impactStyle.normal.textColor = new Color(1, .85f, .42f, alpha);
+                GUI.Label(bounds, shot.impactCaption, impactStyle);
+            }
+        }
+
+        /// <summary>播放手动选择的模型预览；提供第二个模型时播放双单位特效。</summary>
+        /// <param name="actor">当前地图中收到手动测试回执的单位模型。</param>
+        /// <param name="partner">界面选中的可见对方模型；为空时预览炮口。</param>
+        /// <returns>模型具有可播放的炮口时返回真。</returns>
+        public bool PreviewReceipt(SandboxCombatActor actor, SandboxCombatActor partner)
+        {
+            EndReceiptPreview();
+            if (!actor || !actor.MuzzleSocket || !actor.isActiveAndEnabled || actor.Destroyed)
+                return false;
+            receiptActor = actor;
+            receiptPartner = partner;
+            receiptFlashAt = Time.unscaledTime + .85f;
+            receiptRecoilPlayed = false;
+            receiptImpactPlayed = false;
+            return true;
+        }
+
+        /// <summary>清理演示姿态，移除本次回执引用的模型。</summary>
+        private void EndReceiptPreview()
+        {
+            if (receiptActor && !ReferenceEquals(receiptPartner, null)) receiptActor.ResetPreviewAim();
+            receiptActor = receiptPartner = null;
+        }
+
+        /// <summary>按现实时间绘制测试闪光与余烟，并与模型后坐同步。</summary>
+        private void DrawReceiptPreview()
+        {
+            if (!receiptActor) return;
+            bool paired = !ReferenceEquals(receiptPartner, null);
+            if (!receiptActor.isActiveAndEnabled || receiptActor.Destroyed ||
+                (paired && (!receiptPartner || !receiptPartner.isActiveAndEnabled || receiptPartner.Destroyed)))
+            { EndReceiptPreview(); return; }
+            float age = Time.unscaledTime - receiptFlashAt;
+            if (age < 0)
+            {
+                if (paired) receiptActor.Aim(receiptPartner.Center);
+                return;
+            }
+            if (!receiptRecoilPlayed)
+            {
+                receiptActor.PlayRecoil();
+                receiptOrigin = receiptActor.Muzzle;
+                receiptRecoilPlayed = true;
+                receiptFlashAt = Time.unscaledTime;
+                age = 0;
+            }
+            if (paired)
+            {
+                if (age >= .65f && !receiptImpactPlayed)
+                {
+                    receiptPartner.Hit(false);
+                    receiptImpactPlayed = true;
+                }
+                if (age >= 2.45f) { EndReceiptPreview(); return; }
+                RenderShot(receiptOrigin, receiptPartner.Center, age, false);
+                return;
+            }
+            if (age >= 1.5f) { EndReceiptPreview(); return; }
+            Transform muzzle = receiptActor.MuzzleSocket;
+            if (age < .55f)
+            {
+                float strength = 1 - age / .55f;
+                Vector3 tip = muzzle.position + muzzle.forward * (2 + 4 * strength);
+                Beam(muzzle.position, tip, 1.45f * strength, new Color(4, 1.1f, .1f, strength));
+                Fx(muzzle.position + muzzle.forward, Vector3.one * (2 * strength), new Color(5, 3, .9f, strength), glow);
+            }
+            float fade = 1 - age / 1.5f;
+            Fx(muzzle.position + muzzle.forward * (1.5f + age) + Vector3.up * age * 2,
+                Vector3.one * (1 + age * 2), new Color(.5f, .48f, .44f, .55f * fade), smoke);
         }
 
         // The following timing, palette, tapered trail and sparks come from the referenced 3D rehearsal.

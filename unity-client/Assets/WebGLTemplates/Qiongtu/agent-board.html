@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>五点占领 · 智能体调度台</title>
+<style>
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: #edf2f2; color: #173c40; font: 16px/1.55 "Microsoft YaHei UI", sans-serif; }
+main { max-width: 1280px; margin: auto; padding: 16px; overflow-wrap: anywhere; }
+h2, h3, p { margin: 0; }
+h2 { font-size: 19px; }
+h3 { font-size: 17px; }
+.context { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 0 2px 12px; color: #355459; font-size: 13px; }
+.context #phase { font-weight: 600; }
+.calculation-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.context #again { margin-left: auto; padding: 4px 10px; cursor: pointer; }
+.layout { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.22fr); gap: 18px; align-items: start; }
+.left, .right { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.box { background: white; border: 1px solid #c8d8d7; border-radius: 13px; padding: 16px; box-shadow: 0 3px 10px #173c4006; }
+.left .box + .box { position: relative; }
+.left .box + .box::before { content: ""; position: absolute; top: -13px; left: 24px; height: 12px; border-left: 2px solid #9cb9b6; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; justify-content: space-between; }
+.tag { background: #e8f5f2; color: #245e58; border-radius: 6px; padding: 3px 9px; font-size: 13px; }
+.note, small { color: #516d70; font-size: 14px; }
+.note { margin-top: 8px; }
+.roles { display: grid; gap: 10px; margin-top: 12px; }
+.role { background: #f6f9f9; border: 1px solid #d8e4e3; border-left: 3px solid #4b8b81; border-radius: 8px; padding: 12px; }
+.role .head { justify-content: flex-start; }
+.role small { margin-left: auto; }
+.round-picker { display: inline-flex; align-items: center; gap: 5px; color: #245e58; font-size: 13px; }
+.round-picker select { max-width: 100%; padding: 4px 6px; border: 1px solid #aac6c2; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+.history-status { margin: 0 2px 12px; }
+.role-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 10px; margin-top: 12px; }
+.role-module { background: white; border: 1px solid #d8e4e3; border-radius: 7px; padding: 11px 13px; }
+.role-module h4 { font-size: 14px; margin: 0 0 6px; color: #245e58; }
+.role-module p { font-size: 14px; line-height: 1.6; white-space: pre-line; }
+.explanation { margin-top: 12px; padding: 12px 14px; background: #f3f8f7; border-left: 3px solid #4b8b81; border-radius: 5px; }
+.explanation p { margin-top: 7px; font-size: 14px; }
+.log { font-size: 14px; margin-top: 10px; border-top: 1px solid #e4ebea; padding-top: 9px; }
+.log:empty { display: none; }
+details { font-size: 14px; margin-top: 10px; }
+summary { cursor: pointer; color: #216c61; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #edf3f2; padding: 10px; border-radius: 6px; font: 13px/1.6 Consolas, monospace; max-height: 270px; overflow: auto; }
+button { border: 1px solid #aac6c2; border-radius: 7px; background: #f1f7f5; color: #174b46; font: inherit; }
+button:disabled { opacity: .55; cursor: wait; }
+button:focus-visible, summary:focus-visible { outline: 3px solid #d8912b; outline-offset: 2px; }
+@media (max-width: 680px) {
+    main { padding: 12px; }
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-width: 360px) {
+    .box, .role { padding: 10px; }
+    main { padding: 8px; }
+}
+</style>
+</head>
+<body>
+<main>
+    <div class="context">
+        <span id="phase" role="status">连接中</span>
+        <span id="clock"></span>
+        <label class="round-picker" id="playback-round-picker" hidden>从第几轮播放
+            <select id="playback-round"><option value="">暂无已完成轮次</option></select>
+        </label>
+        <label class="round-picker" id="playback-speed-picker" hidden title="从下一段动画起生效">倍速
+            <select id="playback-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </label>
+        <span id="playback-status" role="status" hidden>正在读取所选轮次…</span>
+        <span class="tag" id="calculation-status" role="status"></span>
+        <span class="calculation-time" id="calculation-time" title="双方共同规划与规则作业的实际用时，含作业排队。暂停等待重试和播放时间不计入。"></span>
+        <strong id="verdict" aria-live="polite"></strong>
+        <label class="round-picker" id="round-picker" hidden>查看轮次
+            <select id="selected-round"><option value="">当前轮次（跟随播放）</option></select>
+        </label>
+        <button hidden id="again" type="button"></button>
+    </div>
+    <p class="note history-status" id="round-history-status" role="status" hidden></p>
+    <div class="layout">
+        <div class="left">
+            <section class="box">
+                <div class="head"><h2>指挥智能体</h2><span class="tag" id="seat">等待席位</span></div>
+                <p class="note" id="objective"></p>
+            </section>
+            <section class="box">
+                <div class="head"><h2>返回数据</h2><span class="tag">兵种 → 指挥</span></div>
+                <div id="reports"></div>
+            </section>
+            <section class="box">
+                <div class="head"><h2>指挥下达的调度指令</h2><span class="tag" id="round"></span></div>
+                <p id="command" class="note"></p>
+                <section class="explanation"><h3>本轮指挥解读</h3><div id="explanation"></div></section>
+                <details><summary>本轮指挥输入与签发记录</summary><pre id="raw"></pre></details>
+            </section>
+        </div>
+        <div class="right">
+            <section class="box"><h2>兵种操作与信息</h2><div class="roles" id="roles"></div></section>
+            <section class="box"><h2>保障请求与交付</h2><div id="supply"></div></section>
+            <section class="box" id="combatPanel" hidden><h2>交战回执</h2><div id="combat"></div></section>
+            <section class="box">
+                <h2>轮次回执</h2><div id="history"></div>
+                <details><summary>查看本方已签发的轮次记录</summary><pre id="archive"></pre></details>
+            </section>
+        </div>
+    </div>
+</main>
+<script src="agent-board.js"></script>
+</body>
+</html>

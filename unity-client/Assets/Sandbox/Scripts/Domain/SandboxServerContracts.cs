@@ -10,6 +10,12 @@ namespace Qiongtu.Sandbox
         public string role, map_hash, capture_layout_sha256;
     }
 
+    /// <summary>发起新对局时绑定当前对局和已加载的地图版本。</summary>
+    [Serializable] public sealed class SandboxServerNewGameInput
+    {
+        public string game_id, map_hash, capture_layout_sha256;
+    }
+
     /// <summary>本机服务返回的单席位连接信息，不包含引导权限或其他角色凭据。</summary>
     [Serializable] public sealed class SandboxServerLaunch
     {
@@ -22,13 +28,42 @@ namespace Qiongtu.Sandbox
         public string game_id, branch_id, snapshot_id, context_token;
     }
 
+    /// <summary>准备阶段地图显示测试的单次回执。</summary>
+    [Serializable] public sealed class SandboxDisplayTestReceipt
+    {
+        public string kind, receipt_id, unit_id, branch_id;
+    }
+
+    /// <summary>小游戏位置快照与后端计算的短时轨迹。</summary>
+    [Serializable] public sealed class SandboxPointActor
+    {
+        public string unit_id, target;
+        public float x, z, remaining, energy;
+        public bool reached;
+        public SandboxPointLeg[] trace;
+    }
+
+    /// <summary>从快照时刻到当前路段终点的累计时间和米制坐标。</summary>
+    [Serializable] public sealed class SandboxPointLeg { public float x, z, seconds; }
+
+    /// <summary>按当前席位返回的实时占点游戏画面。</summary>
+    [Serializable] public sealed class SandboxPointGame
+    {
+        public int version;
+        public SandboxPointActor[] actors;
+        public SandboxFivepointPoint[] points;
+        public float red, blue;
+    }
+
     /// <summary>后端地图视图的数据契约，字段与 HTTP JSON 一致。</summary>
     [Serializable] public sealed class SandboxServerView
     {
         public string schema_version, role;
+        public string frame_snapshot_id;
         public SandboxServerContext context;
         public SandboxServerGame game;
         public SandboxServerClock clock;
+        public SandboxPointGame map_point_game;
         public SandboxServerMap map;
         public SandboxServerUnit[] units;
         public SandboxServerUnit[] contacts;
@@ -44,17 +79,18 @@ namespace Qiongtu.Sandbox
         public SandboxServerCapabilities capabilities;
         public bool spatial_test;
         public SandboxServerMovementPath[] movement_paths;
+        public SandboxDeploymentSupplyReceipt deployment_supply_test;
         public SandboxVictoryEvidence victory;
         public SandboxServerBattleResult battle_result;
+        public SandboxServerRuleset ruleset;
         public SandboxFivepointView fivepoint;
     }
 
     [Serializable] public sealed class SandboxServerBattleResult { public bool final; public string verdict, reason; public int redPoints, bluePoints, scoreMaximum; public double redScore100, blueScore100, redPercent, bluePercent; public string[] calculations, milestones; public SandboxStageScore[] stageScores; }
     [Serializable] public sealed class SandboxServerGoalDecision { public string goal_id, evidence; public bool red_completed, blue_completed; }
     [Serializable] public sealed class SandboxServerSettleStage { public int stage; public string evidence; public SandboxServerGoalDecision[] goals; }
-    [Serializable] public sealed class SandboxServerArchive { public string id, title, branch_id, snapshot_id, created_at, role, phase; public int simulation_step; public bool automatic; public SandboxServerView projection; }
+    [Serializable] public sealed class SandboxServerArchive { public string id, title, branch_id, snapshot_id, created_at, role, phase; public int simulation_step; public bool automatic; }
     [Serializable] public sealed class SandboxServerArchiveList { public SandboxServerArchive[] items; public int total, offset, limit; }
-    [Serializable] public sealed class SandboxServerArchiveDetail { public SandboxServerArchive item; }
 
     /// <summary>对局公开身份。</summary>
     [Serializable] public sealed class SandboxServerGame { public string game_id, title; public bool is_demo; }
@@ -64,6 +100,14 @@ namespace Qiongtu.Sandbox
     [Serializable] public sealed class SandboxServerReady { public bool red, blue; }
     /// <summary>地图版本和业务坐标命名空间。</summary>
     [Serializable] public sealed class SandboxServerMap { public string map_id, content_hash, coordinate_system_id; }
+    /// <summary>当前总册准备阶段的规则投影。</summary>
+    [Serializable] public sealed class SandboxServerRuleset
+    {
+        public string rule_version, terrain_version, phase;
+        public int step_seconds, duration_seconds, plan_seconds, point_count;
+        public bool map_ready;
+        public string[] map_blockers;
+    }
     /// <summary>以十进制字符串传输的业务坐标。</summary>
     [Serializable] public sealed class SandboxServerPosition { public string x, y, coordinate_system_id = "unity-demo-120x80-v1"; }
     /// <summary>经过服务端角色过滤的单位。</summary>
@@ -104,6 +148,7 @@ namespace Qiongtu.Sandbox
         public bool deployment_test;
         public int trace_sequence;
         public double estimated_steps, estimated_energy;
+        public float[] offsets;
         public SandboxServerMovementPoint[] points, route_points;
     }
     /// <summary>按当前席位过滤的兵营，旧版共用兵营可省略兵种。</summary>
@@ -134,7 +179,7 @@ namespace Qiongtu.Sandbox
     /// <summary>可公开的稳定错误信息。</summary>
     [Serializable] public sealed class SandboxServerError { public string code, message; }
     /// <summary>错误或命令收据中共同的公开字段。</summary>
-    [Serializable] public sealed class SandboxServerReceipt { public string status; public SandboxServerError error; }
+    [Serializable] public sealed class SandboxServerReceipt { public string status; public SandboxServerError error; public SandboxUnitAssignment result; }
     /// <summary>后端已提交存档的可读摘要。</summary>
     [Serializable] public sealed class SandboxServerSave
     {
@@ -196,6 +241,18 @@ namespace Qiongtu.Sandbox
     }
     /// <summary>推进一个指定单位的独立部署试走步。</summary>
     [Serializable] public sealed class SandboxServerDeploymentStep { public string unit_id; public bool formation; }
+    /// <summary>开局准备阶段本方两单位的已结算测试能源交接。</summary>
+    [Serializable] public sealed class SandboxDeploymentSupplyReceipt
+    {
+        public string source_id, target_id;
+        public double amount, source_before, source_after, target_before, target_after;
+    }
+    /// <summary>测试能源交接只指定单位，实际交付量由服务器计算。</summary>
+    [Serializable] public sealed class SandboxDeploymentSupplyOrder
+    {
+        public string unit_id, target_unit_id;
+        public string mode = "transfer_test_energy";
+    }
     /// <summary>地图选址后的单兵种兵营输入，由服务端核对完整占地和权限。</summary>
     [Serializable] public sealed class SandboxServerBarracks { public string side, unit_type; public SandboxServerPosition position; }
     /// <summary>准备阶段按本次输入数量从指定兵种兵营新增单位。</summary>
@@ -253,11 +310,14 @@ namespace Qiongtu.Sandbox
         /// <returns>空字符串表示可安全发布，否则返回中文原因。</returns>
         public static string Validate(SandboxServerView view, string gameId, string mapId, string mapHash)
         {
+            bool currentFivepointPreparation = view?.ruleset != null
+                && view.ruleset.rule_version == "qinglan-fivepoint-custom-v1.1"
+                && view.ruleset.phase == "preparing";
             if (view == null || view.schema_version != "game-view-v1" || view.context == null || view.game == null || view.clock == null
                 || view.decisions == null || view.capabilities == null || view.tasks == null || view.conditions == null || view.timeline == null)
                 return "后端视图缺少必要字段，请检查接口版本";
             if (view.role != "red" && view.role != "blue" && view.role != "host") return "后端席位角色无效";
-            if (view.clock.ready == null || view.clock.simulation_step < 0 || view.clock.simulation_step > (view.fivepoint != null ? 720 : 60)
+            if (view.clock.ready == null || view.clock.simulation_step < 0 || view.clock.simulation_step > (view.fivepoint != null || currentFivepointPreparation ? 720 : 60)
                 || !new[] { "preparing", "awaiting_confirmation", "paused", "running", "finished" }.Contains(view.clock.phase)) return "后端生命周期无效";
             if (view.game.game_id != gameId || view.context.game_id != gameId || !Guid.TryParse(view.context.branch_id, out _)
                 || !Guid.TryParse(view.context.snapshot_id, out _) || string.IsNullOrEmpty(view.context.context_token)) return "后端对局上下文不一致";
@@ -284,7 +344,8 @@ namespace Qiongtu.Sandbox
                 if (!string.IsNullOrEmpty(camp.unit_type) && camp.position == null) return "后端兵种兵营缺少位置";
             }
             if (view.role == "host" && view.decisions.own_plan != null) return "主持人视图包含未授权的私有建议";
-            if (view.fivepoint == null && view.manual_battle == null && view.role != "host" && (view.decisions.own_plan == null || view.decisions.own_plan.side != view.role)) return "本方建议归属无效";
+            if (!currentFivepointPreparation && view.fivepoint == null && view.manual_battle == null && view.role != "host"
+                && (view.decisions.own_plan == null || view.decisions.own_plan.side != view.role)) return "本方建议归属无效";
             if (view.manual_battle != null)
             {
                 var battle = view.manual_battle;

@@ -102,6 +102,14 @@ namespace Qiongtu.Sandbox
         {
             SandboxUnitData selected = projection?.units?.FirstOrDefault(unit => unit.id == selectedId);
             SandboxServerUnitAttributes attributes = selected?.attributes;
+            var frame = serverClient?.View?.fivepoint;
+            if (frame != null && selected?.type == SandboxUnitType.Recon && selected.side == role)
+            {
+                var sample = frame.recon_samples?.FirstOrDefault(item => item.unit_id == selectedId);
+                bool observing = sample?.observing == true && sample.radius_m > 0;
+                world.SetUnitRanges(observing, observing ? sample.radius_m : 0, 0, 0, observing ? frame.step : -1);
+                return;
+            }
             world.SetUnitRanges(showUnitRanges && attributes != null,
                 (float)(attributes?.vision_m ?? 0),
                 selected?.type == SandboxUnitType.Ground ? (float)(attributes?.attack_range_m ?? 0) : 0,
@@ -120,7 +128,10 @@ namespace Qiongtu.Sandbox
             if (fact.attributes.energy_known && fact.energy <= 0) caption += " · 能源耗尽";
             if (fact.attributes.supply_known && unit.type == SandboxUnitType.Ground && fact.supply < fact.attributes.attack_supply_cost)
                 caption += " · 补给不足";
-            if (fact.attributes.supply_known && unit.type == SandboxUnitType.Support && fact.supply <= 0)
+            var cargo = fact.resource_cargo;
+            if (fact.attributes.supply_known && unit.type == SandboxUnitType.Support
+                && (serverClient.View.fivepoint == null ? fact.supply <= 0
+                    : cargo?.energy == "0" && cargo.ammo == "0" && cargo.material == "0"))
                 caption += " · 库存耗尽";
             return caption;
         }

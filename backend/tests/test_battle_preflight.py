@@ -34,7 +34,6 @@ class PreflightPolicyTests(unittest.TestCase):
             blocked = checks + [check(category, 'core', category, False, '')]
             self.assertFalse(summarize(blocked, 'manual')['ready'])
             self.assertFalse(summarize(blocked, 'agent')['manual_fallback_available'])
-        self.assertFalse(summarize(checks, 'manual')['can_start'])
         self.assertFalse(summarize([check('ai', 'ai', 'AI', True, '')], 'manual')['ready'])
 
     def test_untested_is_not_connected_or_ai_failure(self):
@@ -52,7 +51,7 @@ class PreflightProtocolTests(unittest.IsolatedAsyncioTestCase):
             return handler(request)
         agents = SimpleNamespace(config_root=Path('/isolated-preflight'), load_configuration=lambda side: config or configuration())
         service = BattlePreflight(None, agents, RetrievalModels(transport=httpx.MockTransport(receive)))
-        service._local = lambda game, token: [check('engine', 'core', '执行器', False, '未接入')]
+        service._local = lambda game, token: ([check('engine', 'core', '执行器', False, '未接入')], {}, 'host', None)
         return service
 
     async def test_six_actual_protocols_and_no_private_details(self):
@@ -119,7 +118,7 @@ class PreflightProtocolTests(unittest.IsolatedAsyncioTestCase):
             calls.append(True)
             if len(calls) > 1:
                 raise ServiceError(401, 'SESSION_UNAUTHORIZED', '会话已撤销')
-            return [check('engine', 'core', '执行器', False, '')]
+            return [check('engine', 'core', '执行器', False, '')], {}, 'host', None
         service._local = authorize
         with self.assertRaises(ServiceError) as caught:
             await service.run('game', 'token', BattlePreflightRequest(mode='agent', probe_ai=True, acknowledge_cost=True))

@@ -128,6 +128,11 @@ def audit(root: Path = PROJECT_ROOT) -> dict:
     result['geometry_ready'] = result['geometry_ready'] and all(item['passed'] for item in result['bridge_corridors'])
     result.update(source_sha256=hashlib.sha256(definition_raw).hexdigest(),
                   geometry_sha256=hashlib.sha256(geometry_raw).hexdigest())
+    from backend.fivepoint_map_release import status
+    release = status(root)
+    result['release_status'] = release.get('status')
+    result['release_ready'] = result['geometry_ready'] and bool(release.get('release_ready'))
+    result['release_blockers'] = release.get('blockers', [])
     return result
 
 

@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import timedelta
 import json
 import logging
+import os
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
@@ -13,8 +14,9 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from backend import database, fivepoint_service
-from backend.agent_contracts import AgentConfiguration, AgentReport, CommanderPlan
+from backend.agent_contracts import AgentConfiguration, AgentReport, CommanderPlan, RollCallOrder
 from backend.agent_model import MessageModel
+from backend.warehouse_delivery import record_delivery, run_delivery
 from backend.retrieval_models import RetrievalModels, endpoint_ready
 from backend.knowledge import KnowledgeGateway
 from backend.agent_graph import RunCheckpointSaver, build_graph, invoke_graph
@@ -44,6 +46,45 @@ class AgentCoordinator:
         require(principal['role'] in ('red', 'blue'), 'AGENT_SIDE_REQUIRED', '请使用红方或蓝方席位操作本方智能体', 403)
         return principal
 
+    def roll_call(self, game_id, bearer, task):
+        """让本方模型从可见名册签发点名指令，返回结果只用于地图显示。"""
+        task = task.strip()
+        require(bool(task), 'TASK_EMPTY', '请输入本方测试任务', 422)
+        view = self.sandbox.view(game_id, bearer)
+        side = view['role']
+        require(side in ('red', 'blue'), 'AGENT_SIDE_REQUIRED', '请使用本方席位', 403)
+        require(bool(view.get('fivepoint')), 'FIVEPOINT_REQUIRED', '请先进入五点对局', 409)
+        roster = {unit['unit_id']: unit['unit_type'] for unit in view['units']
+                  if unit['side'] == side and unit.get('durability', 0) > 0}
+        require(bool(roster), 'ROSTER_EMPTY', '当前阵营没有可点名单位', 409)
+        model = self.model_factory(self.load_configuration(side))
+        message, _ = model.complete([
+            dict(role='system', content='你是沙盘点名测试智能体。按任务选择本方单位和报到顺序。'
+                 'ground 是履带单位，recon 是无人机，support 是保障单位。仅能下达地图点名显示指令。'
+                 '任务不属于点名或条件无匹配时返回空名单。仅返回 JSON：'
+                 '{"action":"roll_call","unit_ids":["名册中的编号"]}。'),
+            dict(role='user', content=canonical(dict(task=task, roster=roster)))], [])
+        try:
+            order = RollCallOrder.model_validate_json(message.get('content') or '')
+        except (TypeError, ValidationError) as error:
+            raise ServiceError(502, 'MODEL_OUTPUT_INVALID', '本方模型未返回有效点名指令') from error
+        require(len(set(order.unit_ids)) == len(order.unit_ids) and set(order.unit_ids) <= roster.keys(),
+                'MODEL_OUTPUT_INVALID', '模型指令含重复或不属于本方名册的编号', 502)
+        require(bool(order.unit_ids), 'ROLL_CALL_EMPTY', '模型未选中单位，请输入本方单位的点名任务', 422)
+        return dict(side=side, branch_id=str(view['context']['branch_id']), **order.model_dump())
+
+    def warehouse_delivery(self, game_id, bearer, task):
+        """使用本方模型及支援角色配置运行仓储测试，执行器只接收独立仓库数据。"""
+        view = self.sandbox.view(game_id, bearer)
+        side = view['role']
+        require(side in ('red', 'blue'), 'AGENT_SIDE_REQUIRED', '请使用本方席位', 403)
+        require(bool(view.get('fivepoint')), 'FIVEPOINT_REQUIRED', '请先进入五点对局', 409)
+        configuration = self.load_configuration(side)
+        receipt = run_delivery(self.model_factory(configuration), configuration.support, task)
+        receipt.update(side=side, branch_id=str(view['context']['branch_id']))
+        receipt['run_id'] = record_delivery(self.config_root, game_id, task, receipt)
+        return receipt
+
     def load_configuration(self, side):
         """分别读取红蓝配置，缺失时保留明确的未配置状态。"""
         path = self.config_root / (side + '.json')
@@ -58,16 +99,49 @@ class AgentCoordinator:
         except (OSError, ValueError, ValidationError) as error:
             raise ServiceError(503, 'AGENT_CONFIGURATION_INVALID', '本方智能体配置无法读取，请重新保存配置') from error
 
+    @staticmethod
+    def without_secrets(configuration):
+        """生成可写入对局快照的配置副本，不把直接输入的密钥带入数据库。"""
+        value = configuration.model_dump(mode='json')
+        for kind in ('model', 'embedding', 'rerank'):
+            value[kind]['api_key'] = ''
+        return value
+
+    def frozen_configuration(self, state, side):
+        """合并冻结的非秘密参数与本机私有密钥，供实际规划请求使用。"""
+        frozen = AgentConfiguration.model_validate(state['fivepoint']['frozen']['ai_configurations'][side])
+        private = self.load_configuration(side)
+        for kind in ('model', 'embedding', 'rerank'):
+            endpoint = getattr(frozen, kind)
+            saved = getattr(private, kind)
+            if kind == 'model' and endpoint.uses_local_ollama:
+                endpoint.api_key = endpoint.credential_ref = ''
+            elif kind != 'model' or not saved.uses_local_ollama:
+                endpoint.api_key = saved.api_key
+        return frozen
+
+    @staticmethod
+    def public_configuration(configuration):
+        """返回工作台可编辑的配置视图，密钥字段只保留空输入。"""
+        value = configuration.model_dump(mode='json')
+        for kind in ('model', 'embedding', 'rerank'):
+            value[kind]['api_key'] = ''
+        return value
+
     def configuration(self, game_id, bearer):
-        """返回本方非秘密配置及环境变量就绪情况。"""
+        """返回本方非秘密配置及密钥就绪情况。"""
         principal = self.principal(game_id, bearer)
         with self.settings.connect() as connection:
             state = self.sandbox._game(connection, game_id)['state_payload']
         frozen = fivepoint_service.enabled(state)
-        configuration = (AgentConfiguration.model_validate(state['fivepoint']['frozen']['ai_configurations'][principal['role']])
+        configuration = (self.frozen_configuration(state, principal['role'])
                          if frozen else self.load_configuration(principal['role']))
-        return dict(side=principal['role'], configuration=configuration.model_dump(),
-                    configured=MessageModel.available(configuration), configuration_frozen=frozen,
+        return dict(side=principal['role'], configuration=self.public_configuration(configuration),
+                    configured=MessageModel.available(configuration),
+                    credentials_ready={kind: bool(getattr(configuration, kind).api_key.strip()
+                        or os.environ.get(getattr(configuration, kind).credential_ref, ''))
+                        for kind in ('model', 'embedding', 'rerank')},
+                    configuration_frozen=frozen,
                     retrieval_status={kind: dict(enabled=getattr(configuration, kind).enabled,
                         credentials_ready=endpoint_ready(getattr(configuration, kind))) for kind in ('embedding', 'rerank')},
                     configuration_scope='本局开局冻结的本方配置' if frozen else '本机当前数据库的本方配置')
@@ -82,8 +156,47 @@ class AgentCoordinator:
             state = self.sandbox._game(connection, game_id, lock=True)['state_payload']
             require(not fivepoint_service.enabled(state), 'MODEL_CONFIGURATION_FROZEN', '本局模型已在开局冻结，不能在规划时修改')
             with CONFIGURATION_LOCK:
-                database.write_private_json(temporary, configuration.model_dump())
+                previous = self.load_configuration(principal['role'])
+                for kind in ('model', 'embedding', 'rerank'):
+                    current = getattr(configuration, kind)
+                    if kind == 'model' and current.uses_local_ollama:
+                        current.api_key = current.credential_ref = ''
+                    elif not current.api_key.strip():
+                        current.api_key = getattr(previous, kind).api_key
+                database.write_private_json(temporary, configuration.model_dump(mode='json'))
                 temporary.replace(destination)
+        return self.configuration(game_id, bearer)
+
+    def save_credential(self, game_id, bearer, update):
+        """在空闲规划边界更新本方私有密钥，保持冻结参数与对局快照完全不变。"""
+        principal = self.principal(game_id, bearer)
+        self.config_root.mkdir(parents=True, exist_ok=True)
+        destination = self.config_root / (principal['role'] + '.json')
+        temporary = self.config_root / (principal['role'] + '-' + uuid4().hex + '.json')
+        with self.settings.connect() as connection:
+            state = self.sandbox._game(connection, game_id, lock=True)['state_payload']
+            require(fivepoint_service.enabled(state), 'FIVEPOINT_REQUIRED', '准备阶段请通过保存本方配置填写密钥')
+            core = state['fivepoint']
+            require(core['phase'] in ('planning', 'technical_pause') and not core.get('planning_run', {}).get('active'),
+                    'PLANNING_BUSY', '请在空闲共同规划边界补充密钥，不中断正在执行的模型请求')
+            frozen = AgentConfiguration.model_validate(core['frozen']['ai_configurations'][principal['role']])
+            endpoint = getattr(frozen, update.kind)
+            require(update.kind != 'model' or not endpoint.uses_local_ollama,
+                    'MODEL_CREDENTIAL_NOT_REQUIRED', '本机 Ollama 无需 API 密钥')
+            require(bool(endpoint.base_url and endpoint.model), 'MODEL_NOT_CONFIGURED', '冻结配置缺少接口或模型，不能仅通过密钥修复')
+            with CONFIGURATION_LOCK:
+                private = self.load_configuration(principal['role'])
+                current = getattr(private, update.kind)
+                require(not current.base_url or current.base_url == endpoint.base_url,
+                        'MODEL_CREDENTIAL_ENDPOINT_MISMATCH', '本机当前配置属于另一接口，不能将密钥绑定到不同服务')
+                if not current.base_url:
+                    setattr(private, update.kind, endpoint.model_copy(deep=True))
+                getattr(private, update.kind).api_key = update.api_key
+                try:
+                    database.write_private_json(temporary, private.model_dump(mode='json'))
+                    temporary.replace(destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
         return self.configuration(game_id, bearer)
 
     def request(self, game_id, bearer, request_key, request):
@@ -122,7 +235,7 @@ class AgentCoordinator:
                                   requested_session_id=str(principal['session_id']), stages=[], lease_until=None)
                 insert(connection, 'ai_runs', dict(id=identity, game_id=game_id, branch_id=game['active_branch_id'],
                     base_snapshot_id=game['head_snapshot_id'], side=principal['role'], execution_epoch=game['execution_epoch'],
-                    agent_role=role, input_view=frozen, model_manifest=dict(source='multi_agent', configuration=configuration.model_dump(),
+                    agent_role=role, input_view=frozen, model_manifest=dict(source='multi_agent', configuration=self.without_secrets(configuration),
                     provider_connection_tested=False), knowledge_manifest=dict(source='runtime_rules_and_reports',
                         external_retrieval=configuration.embedding.enabled or configuration.rerank.enabled),
                     input_view_sha256=sha256(frozen), hash_format_version=HASH_VERSION,
@@ -271,7 +384,7 @@ class AgentCoordinator:
                 updated_at=clock_timestamp() WHERE id=%s""", (Jsonb(checkpoint), run_id))
             children = {role: connection.execute('SELECT * FROM ai_runs WHERE id=%s', (identity,)).fetchone()
                         for role, identity in checkpoint['children'].items()}
-        require(MessageModel.available(configuration), 'MODEL_NOT_CONFIGURED', '本方模型未配置，或服务进程未加载对应密钥环境变量', 503)
+        require(MessageModel.available(configuration), 'MODEL_NOT_CONFIGURED', '本方模型未配置 API 地址、模型标识或密钥', 503)
         self._guard(run_id, execution_id)
         view, reports = root['input_view'], {}
         knowledge = checkpoint.get('knowledge_retrieval')

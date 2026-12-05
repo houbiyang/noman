@@ -20,7 +20,8 @@ RoleModelFixture = fixtures.RoleModelFixture
 def configuration():
     return AgentConfiguration.model_validate(dict(
         model=dict(enabled=True, base_url='http://127.0.0.1:12345/v1', model='message-fixture', credential_ref=''),
-        embedding=dict(enabled=True, base_url='http://127.0.0.1:12345/v1', model='embedding-fixture', dimensions=2),
+        embedding=dict(enabled=True, base_url='http://127.0.0.1:12345/v1', model='embedding-fixture', dimensions=2,
+                       knowledge_version='conquest-v1-20261110'),
         rerank=dict(enabled=True, base_url='http://127.0.0.1:12345/v1', model='rerank-fixture', top_n=2)))
 
 
@@ -37,6 +38,20 @@ def mock_response(request):
 
 
 class ModelProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_api_key_is_used_without_environment_variable(self):
+        """检索模型使用直接填写的密钥，不依赖环境变量。"""
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            return mock_response(request)
+
+        config = configuration()
+        config.embedding.api_key = 'direct-test-secret'
+        models = RetrievalModels(transport=httpx.MockTransport(handler))
+        await models.embed(config.embedding, ['test'])
+        self.assertEqual(requests[0].headers['Authorization'], 'Bearer direct-test-secret')
+
     async def test_three_actual_protocol_requests_do_not_save(self):
         requests = []
         def handler(request):
@@ -181,6 +196,79 @@ class ModelApiTests(unittest.TestCase):
     command = fixtures.AgentServiceTests.command
     run_agent = fixtures.AgentServiceTests.run_agent
 
+    def test_local_ollama_draft_and_saved_model_drop_cloud_credentials(self):
+        """切换至免密本机服务时，草稿测试和持久化均不沿用云密钥。"""
+        config = configuration().model_dump()
+        config['model'].update(base_url='https://example.com/v1', api_key='cloud-test-secret')
+        path = self.path + '/agents/configuration'
+        self.assertEqual(self.client.post(path, headers=self.headers['red'], json=config).status_code, 200)
+        config['model'].update(base_url='http://127.0.0.1:11434/v1', model='local-test',
+                               api_key='', credential_ref='CLOUD_TEST_KEY')
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            return mock_response(request)
+
+        with patch.object(self.client.app.state.models, 'transport', httpx.MockTransport(handle)):
+            result = self.client.post(self.path + '/agents/models/test', headers=self.headers['red'],
+                                      json=dict(kind='model', configuration=config['model'], acknowledge_cost=True))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertNotIn('Authorization', requests[0].headers)
+        self.assertEqual(self.agents.load_configuration('red').model.api_key, 'cloud-test-secret')
+        saved = self.client.post(path, headers=self.headers['red'], json=config)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertTrue(saved.json()['configured'])
+        model = self.agents.load_configuration('red').model
+        self.assertEqual((model.api_key, model.credential_ref), ('', ''))
+
+    def test_direct_api_key_is_saved_privately_and_redacted_from_readback(self):
+        """页面直填密钥可以保存，读取配置时只返回空输入避免回显。"""
+        config = configuration().model_dump()
+        config['model']['api_key'] = 'direct-test-secret'
+        response = self.client.post(self.path + '/agents/configuration', headers=self.headers['red'], json=config)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['configured'])
+        self.assertTrue(response.json()['credentials_ready']['model'])
+        readback = self.client.get(self.path + '/agents/configuration', headers=self.headers['red']).json()
+        self.assertEqual(readback['configuration']['model']['api_key'], '')
+        self.assertTrue(readback['credentials_ready']['model'])
+        stored = (self.agents.config_root / 'red.json').read_text()
+        self.assertIn('direct-test-secret', stored)
+
+    def test_saved_api_key_can_be_used_by_connection_test_after_readback(self):
+        """刷新后密钥只显示掩码，连接测试仍从本机私有配置取回密钥。"""
+        requests = []
+
+        def handler(request):
+            requests.append(request)
+            self.assertEqual(request.headers['Authorization'], 'Bearer direct-test-secret')
+            return mock_response(request)
+
+        self.agents.models.transport = httpx.MockTransport(handler)
+        config = configuration().model_dump()
+        config['model']['api_key'] = 'direct-test-secret'
+        saved = self.client.post(self.path + '/agents/configuration', headers=self.headers['red'], json=config)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        readback = self.client.get(self.path + '/agents/configuration', headers=self.headers['red']).json()
+        draft = readback['configuration']['model']
+        self.assertEqual(draft['api_key'], '')
+        response = self.client.post(self.path + '/agents/models/test', headers=self.headers['red'],
+                                    json=dict(kind='model', configuration=draft, acknowledge_cost=True))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(requests), 1)
+        saved_again = self.client.post(self.path + '/agents/configuration', headers=self.headers['red'],
+                                      json=readback['configuration'])
+        self.assertEqual(saved_again.status_code, 200, saved_again.text)
+        self.assertEqual(self.agents.load_configuration('red').model.api_key, 'direct-test-secret')
+        self.assertEqual(self.agents.load_configuration('blue').model.api_key, '')
+        draft['base_url'] = 'https://other-provider.invalid/v1'
+        changed = self.client.post(self.path + '/agents/models/test', headers=self.headers['red'],
+                                  json=dict(kind='model', configuration=draft, acknowledge_cost=True))
+        self.assertEqual(changed.status_code, 422, changed.text)
+        self.assertEqual(changed.json()['error']['code'], 'MODEL_CREDENTIAL_REQUIRED')
+        self.assertEqual(len(requests), 1)
+
     def test_save_and_test_are_side_isolated_and_never_change_game(self):
         self.agents.models.transport = httpx.MockTransport(mock_response)
         config = configuration().model_dump()
@@ -203,7 +291,7 @@ class ModelApiTests(unittest.TestCase):
         after = self.view('red')
         after.pop('observed_at', None)
         self.assertEqual(after, before)
-        self.assertNotIn('api_key', (self.agents.config_root / 'red.json').read_text().lower())
+        self.assertNotIn('actual-secret-value', (self.agents.config_root / 'red.json').read_text())
 
     def test_auth_and_consent_precede_network_calls(self):
         calls = []

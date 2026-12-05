@@ -20,6 +20,11 @@
       </div>
     </section>
     <button id="fullscreen" type="button" hidden aria-label="全屏显示沙盘">全屏</button>
+    <details id="qiongtu-agent-dock" open hidden>
+      <summary title="拖动标题移动窗口，点击展开或收起">五点智能体调度台</summary>
+      <iframe id="qiongtu-agent-board" src="agent-board.html" title="五点智能体调度台"></iframe>
+      <button id="qiongtu-agent-resize" type="button" title="拖动调整窗口大小" aria-label="调整调度台大小"></button>
+    </details>
   </main>
   <script>
     // 构建时由 Unity 填充文件名，页面不依赖外部脚本或在线字体服务。

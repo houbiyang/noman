@@ -25,6 +25,8 @@ namespace Qiongtu.Sandbox
             aiming = target.HasValue; if (target.HasValue) aim = target.Value;
         }
         public bool Destroyed => dead;
+        /// <summary>供地图预览读取模型实际炮口的朝向与位置。</summary>
+        public Transform MuzzleSocket => muzzle;
         public Vector3 Muzzle => muzzle ? muzzle.position : transform.position + Vector3.up * 2;
         public Vector3 Center
         {
@@ -54,7 +56,16 @@ namespace Qiongtu.Sandbox
         }
 
         public void Aim(Vector3 target) { aim = target; aiming = true; }
-        public void Fire(Vector3 target) { Aim(target); firedAt = Time.time; }
+        /// <summary>手动动画结束后还原模型的炮塔姿态。</summary>
+        public void ResetPreviewAim()
+        {
+            aiming = false;
+            if (yaw) yaw.localRotation = yawRest;
+            if (pitch) pitch.localRotation = pitchRest;
+        }
+        /// <summary>播放当前炮管的后坐动作。</summary>
+        public void PlayRecoil() { firedAt = Time.time; }
+        public void Fire(Vector3 target) { Aim(target); PlayRecoil(); }
         public void Hit(bool lethal) { hitAt = Time.time; if (lethal) SetDestroyed(true, true); }
         public void SetDestroyed(bool value, bool animate = false)
         {

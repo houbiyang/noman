@@ -73,8 +73,12 @@ class TaskAcceptance(unittest.TestCase):
 
     def test_move_requires_arrival_and_then_waits_full_duration(self):
         move = task("move", action="move")
-        move["order"]["destination"] = location(50)
-        state = adopt(fixture(), [move, task("wait", depends_on=["move"], duration_steps=2)])
+        move["order"]["destination"] = location(75)
+        state = fixture()
+        for unit in state["units"]:
+            if unit["side"] == "blue":
+                unit["position"] = location(5000)
+        state = adopt(state, [move, task("wait", depends_on=["move"], duration_steps=2)])
         state = step(state)
         self.assertEqual(state["tasks"]["red"][0]["status"], "running")
         state = step(state)

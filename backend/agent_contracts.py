@@ -10,18 +10,52 @@ from backend.contracts import Position, StateContext, StrictModel
 AgentRole = Literal["commander", "recon", "ground", "support"]
 
 
+class RollCallRequest(StrictModel):
+    """当前席位输入的地图点名测试任务。"""
+
+    task: str = Field(min_length=1, max_length=300)
+
+
+class RollCallOrder(StrictModel):
+    """模型只能签发点名显示指令，单位顺序由模型返回。"""
+
+    action: Literal['roll_call']
+    unit_ids: list[str] = Field(max_length=120)
+
+
+class ModelCredentialUpdate(StrictModel):
+    """仅补充本方连接密钥，禁止携带或修改已冻结的模型及策略参数。"""
+
+    kind: Literal['model', 'embedding', 'rerank'] = 'model'
+    api_key: str = Field(min_length=1, max_length=512)
+
+    @field_validator('api_key')
+    @classmethod
+    def validate_key(cls, value):
+        """拒绝空白凭据，输入和值均不写入诊断输出。"""
+        if not value.strip():
+            raise ValueError('API密钥不能为空')
+        return value.strip()
+
+
 class ModelConfiguration(StrictModel):
-    """每方独立的兼容消息接口配置；只保存密钥环境变量名。"""
+    """每方独立的兼容消息接口配置；密钥只保存在本机私有配置中。"""
 
     enabled: bool = False
     base_url: str = Field(default="", max_length=300)
     model: str = Field(default="", max_length=120)
+    api_key: str = Field(default="", max_length=512)
     credential_ref: str = Field(default="", pattern=r"^$|^[A-Z][A-Z0-9_]{0,79}$")
     temperature: float | None = Field(default=0.2, ge=0, le=2, allow_inf_nan=False)
     max_output_tokens: int = Field(default=2048, ge=256, le=8192, strict=True)
     timeout_seconds: int = Field(default=45, ge=1, le=120, strict=True)
     output_token_parameter: Literal['max_tokens', 'max_completion_tokens'] = 'max_tokens'
     reasoning_effort: Literal['low', 'high', 'max'] | None = None
+
+    @property
+    def uses_local_ollama(self):
+        """识别工作台预设的本机免密消息接口。"""
+        return self.base_url.rstrip('/') == 'http://127.0.0.1:11434/v1'
 
     @field_validator("base_url")
     @classmethod
@@ -39,11 +73,12 @@ class ModelConfiguration(StrictModel):
 
 
 class RetrievalModelConfiguration(StrictModel):
-    """独立检索服务；复用消息模型的安全地址约束，不接受实际密钥。"""
+    """独立检索服务；密钥只保存在本机私有配置中。"""
 
     enabled: bool = False
     base_url: str = Field(default="", max_length=300)
     model: str = Field(default="", max_length=120)
+    api_key: str = Field(default="", max_length=512)
     credential_ref: str = Field(default="", pattern=r"^$|^[A-Z][A-Z0-9_]{0,79}$")
     timeout_seconds: int = Field(default=30, ge=1, le=120, strict=True)
 
@@ -62,8 +97,8 @@ class RetrievalModelConfiguration(StrictModel):
 class EmbeddingConfiguration(RetrievalModelConfiguration):
     dimensions: int = Field(default=1536, ge=1, le=8192, strict=True)
     top_k: int = Field(default=8, ge=1, le=20, strict=True)
-    knowledge_version: str = Field(default="conquest-v1-20261110",
-        pattern=r"^conquest-v1-[0-9]{8}(?:-[a-z0-9-]+)?$", max_length=100)
+    knowledge_version: str = Field(default="qinglan-fivepoint-custom-v1.1",
+        pattern=r"^(?:conquest-v1-[0-9]{8}(?:-[a-z0-9-]+)?|qinglan-fivepoint-custom-v1\.1)$", max_length=100)
 
 
 class RerankConfiguration(RetrievalModelConfiguration):

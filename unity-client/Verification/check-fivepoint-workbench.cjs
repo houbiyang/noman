@@ -10,7 +10,13 @@ const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [mat
     textContent: "", innerHTML: "", hidden: false, disabled: false, value: "",
     classList: { toggle() {} }, querySelectorAll() { return []; }, addEventListener() {},
 }]));
-const context = vm.createContext({ document: { getElementById: identity => elements.get(identity), querySelectorAll: () => [] },
+// 模拟动态检索表单创建的节点，不连接浏览器或服务。
+const getElement = identity => {
+    if (!elements.has(identity)) elements.set(identity, { textContent:'', innerHTML:'', value:'', disabled:false,
+        classList:{toggle() {}}, querySelectorAll() { return []; }, addEventListener() {} });
+    return elements.get(identity);
+};
+const context = vm.createContext({ document: { getElementById: getElement, querySelectorAll: () => [] },
     structuredClone, setInterval() {}, console, crypto: { randomUUID: () => "fixture-request" } });
 vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
 const evaluate = code => vm.runInContext(code, context);
@@ -56,7 +62,7 @@ async function main() {
         requests.push({ route, body: options.body ? JSON.parse(options.body) : null });
         if (route === "/view") return structuredClone(context.currentResponse);
         if (route === "/agents/configuration") return { side: "red", configured: true, configuration_frozen: true,
-            configuration: { model: {}, commander: {}, recon: {}, ground: {}, support: {} } };
+            configuration: { model: {model:context.frozenModelName || 'frozen-fixture'}, commander: {}, recon: {}, ground: {}, support: {} } };
         if (route === "/fivepoint/planning" && context.losePlanningResponse) {
             context.currentResponse.context.snapshot_id = "accepted-boundary";
             context.currentResponse.fivepoint.planning_active = true;
@@ -103,10 +109,21 @@ async function main() {
     assert.equal(elements.get("plan").disabled, true);
     evaluate("view.fivepoint.phase='technical_pause'; renderPlanning(view)");
     assert.equal(elements.get("retryPlanning").disabled, false);
+    context.currentResponse = structuredClone(fixture);
+    evaluate("configuration={model:{model:'saved-before-freeze'}}; configurationFrozen=false; frozenConfigurationLoaded=false; element('model').value='unsaved-draft'; session={role:'red'}");
+    await evaluate('refresh()');
+    assert.equal(elements.get('model').value, 'frozen-fixture');
+    assert.equal(evaluate('frozenConfigurationLoaded'), true);
+    assert.equal(evaluate('configurationFrozen'), true);
+    context.currentResponse.context.branch_id = 'restored-branch';
+    context.frozenModelName = 'restored-frozen-fixture';
+    await evaluate('refresh()');
+    assert.equal(elements.get('model').value, 'restored-frozen-fixture');
+    assert.equal(evaluate('frozenConfigurationBranch'), 'restored-branch');
     evaluate("view=null; clearSeatDisplay()");
     assert.equal(elements.get("adoptCandidate").disabled, true);
     assert.equal(elements.get("plan").disabled, true);
-    console.log("通过：旧三点隔离、五点展示、共同规划接口、同轮本方确认、自动模式、重复运行与席位清空。");
+    console.log("通过：旧三点隔离、五点展示、共同规划接口、同轮本方确认、自动模式、重复运行、冻结配置重读与席位清空。");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

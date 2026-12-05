@@ -176,3 +176,27 @@ Button.danger-button:hover { background-color: #754b40; border-color: #d59c85; }
 }
 .deployment-stage-title { color: #e0dbac; font-size: 19px; -unity-font-style: bold; -unity-text-align: middle-center; }
 .deployment-stage-detail { color: #b9c9b7; font-size: 12px; white-space: normal; -unity-text-align: middle-center; margin-top: 5px; }
+
+.fivepoint-scoreboard {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 18px;
+    align-items: center;
+}
+.fivepoint-scoreboard-card {
+    width: 232px;
+    max-width: 44%;
+    padding: 6px 8px 8px;
+    background-color: rgba(17, 30, 36, 0.94);
+    border-width: 1px;
+    border-color: #506356;
+    border-radius: 8px;
+}
+.fivepoint-scoreboard-title { color: #c2d2c8; font-size: 12px; margin: 0 0 3px; -unity-text-align: middle-center; }
+.fivepoint-scoreboard-row { flex-direction: row; align-items: center; }
+.fivepoint-scoreboard-side { flex-grow: 1; flex-basis: 0; align-items: center; }
+.fivepoint-scoreboard-team { font-size: 13px; margin: 0; }
+.fivepoint-scoreboard-value { font-size: 24px; margin: 0; -unity-font-style: bold; }
+.fivepoint-scoreboard-divider { width: 1px; height: 32px; background-color: #506356; }
+.compact .fivepoint-scoreboard { top: 12px; }

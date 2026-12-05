@@ -1,4 +1,86 @@
 mergeInto(LibraryManager.library, {
+  // 仅传递 Unity 当前席位的回放投影，网页操作回到同一个客户端。
+  QiongtuAgentBoard: function (receiverPointer, statePointer) {
+    var frame = document.getElementById("qiongtu-agent-board");
+    if (!frame || !frame.contentWindow) return 0;
+    var state = UTF8ToString(statePointer);
+    var receiver = UTF8ToString(receiverPointer);
+    frame.qiongtuState = state;
+    if (!state) frame.qiongtuHistoryRead = null;
+    frame.qiongtuAction = function (action) { SendMessage(receiver, "ReceiveAgentBoardAction", action); };
+    document.getElementById("qiongtu-agent-dock").hidden = !state;
+    if (frame.contentWindow.renderQiongtuBoard) frame.contentWindow.renderQiongtuBoard(state);
+    return 1;
+  },
+  // 中文草稿交给浏览器原生输入法处理，确认后再交回当前面板。
+  QiongtuEditTestDraft: function (receiverPointer, labelPointer, draftPointer, limit) {
+    if (document.getElementById("qiongtu-test-draft")) return;
+    var receiver = UTF8ToString(receiverPointer);
+    var dialog = document.createElement("dialog");
+    dialog.id = "qiongtu-test-draft";
+    dialog.setAttribute("aria-labelledby", "qiongtu-test-draft-title");
+    dialog.style.cssText = "box-sizing:border-box;width:min(28rem,90vw);padding:18px;color:#e0e8d7;background:#182621;border:1px solid #71866e;border-radius:5px;text-align:left";
+    var label = document.createElement("label");
+    label.id = "qiongtu-test-draft-title";
+    label.htmlFor = "qiongtu-test-draft-input";
+    label.textContent = UTF8ToString(labelPointer);
+    var input = document.createElement("textarea");
+    input.id = label.htmlFor;
+    input.lang = "zh-CN";
+    input.rows = 4;
+    input.maxLength = limit;
+    input.value = UTF8ToString(draftPointer);
+    input.style.cssText = "display:block;box-sizing:border-box;width:100%;margin:10px 0;padding:8px;color:#e0e8d7;background:#102322;font:inherit;resize:vertical";
+    var cancel = document.createElement("button");
+    cancel.textContent = "取消";
+    cancel.onclick = function () { dialog.close(); };
+    var confirm = document.createElement("button");
+    confirm.textContent = "确定";
+    confirm.style.marginLeft = "8px";
+    confirm.onclick = function () {
+      SendMessage(receiver, "ReceiveTestDraft", input.value);
+      dialog.close();
+    };
+    dialog.append(label, input, cancel, confirm);
+    ["keydown", "keypress", "keyup"].forEach(function (type) {
+      dialog.addEventListener(type, function (event) { event.stopPropagation(); });
+    });
+    dialog.addEventListener("close", function () { dialog.remove(); });
+    (document.fullscreenElement || document.body).appendChild(dialog);
+    dialog.showModal();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  },
+
+  // 历史请求使用当前席位令牌，令牌不进入调度台数据或 DOM。
+  QiongtuReadDispatchHistory: function (urlPointer, tokenPointer) {
+    var frame = document.getElementById("qiongtu-agent-board");
+    if (!frame || !frame.qiongtuState) return;
+    var state = JSON.parse(frame.qiongtuState);
+    var read = {};
+    frame.qiongtuHistoryRead = read;
+    function publish(result) {
+      if (frame.qiongtuHistoryRead !== read) return;
+      read.result = result;
+      if (frame.contentWindow.renderQiongtuDispatchHistory) frame.contentWindow.renderQiongtuDispatchHistory(result);
+    }
+    fetch(UTF8ToString(urlPointer), {
+      headers: {Authorization: "Bearer " + UTF8ToString(tokenPointer)},
+      credentials: "omit", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000)
+    }).then(function (response) {
+      if (!response.ok) throw new Error("调度记录读取失败");
+      return response.json();
+    }).then(publish).catch(function () {
+      publish({branch_id: state.branch, side: state.seat, unavailable: true});
+    });
+  },
+
+  // 切换席位或分支时丢弃旧窗口，避免草稿回填到其他席位。
+  QiongtuCloseTestDraft: function () {
+    var dialog = document.getElementById("qiongtu-test-draft");
+    if (dialog && dialog.open) dialog.close();
+  },
+
   // 同源的不同部署目录分别保存，查询参数和入口文件名不改变存档目录。
   $QiongtuStoragePrefix: function () {
     var pathname = window.location.pathname;

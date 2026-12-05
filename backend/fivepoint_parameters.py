@@ -5,15 +5,17 @@ from fractions import Fraction
 
 VERSION = "qinglan-fivepoint-custom-v1.1"
 TERRAIN_VERSION = "qinglan-terrain-v1.0"
+ENCOUNTER_RULE = "encounter-1.0"
+ENCOUNTER_RULE_MINUTE = "encounter-minute-1.0"
 STEP_SECONDS = 5
 DURATION_SECONDS = 3600
 PLAN_SECONDS = 60
 CONTROL_CAPACITY = 3600
 SIDES = ("red", "blue")
 UNIT_PROFILES = {
-    "recon": dict(hp=40, energy=100, ammo=0, value=5, speed=800, cost=5, vision=1400, radius=2),
-    "ground": dict(hp=100, energy=100, ammo=60, value=10, speed=400, cost=8, vision=900, radius=2),
-    "support": dict(hp=80, energy=100, ammo=0, value=8, speed=300, cost=10, vision=700, radius=3),
+    "recon": dict(hp=40, energy=100, ammo=0, value=5, speed=1200, cost=5, vision=1400, radius=2),
+    "ground": dict(hp=100, energy=100, ammo=60, value=10, speed=600, cost=8, vision=900, radius=2),
+    "support": dict(hp=80, energy=100, ammo=0, value=8, speed=450, cost=10, vision=700, radius=3),
 }
 PUBLIC_RESOURCES = dict(energy=1200, ammo=600, material=200)
 CARGO_CAPACITY = dict(energy=200, ammo=120, material=100)

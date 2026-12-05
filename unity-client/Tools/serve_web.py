@@ -25,7 +25,7 @@ class SandboxWebHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         """允许同源的浏览器运行能力，并让启动脚本核对服务目录。"""
         self.send_header("X-Qiongtu-Web", self.server.project_id)
-        self.send_header("Cache-Control", "no-store" if self.path == "/api/local-session" else "no-cache")
+        self.send_header("Cache-Control", "no-store" if self.path in ("/api/local-session", "/api/local-new-game") else "no-cache")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -43,6 +43,9 @@ class SandboxWebHandler(http.server.SimpleHTTPRequestHandler):
             page = Path(__file__).resolve().parents[2] / 'backend' / 'agent-workbench.html'
             content = page.read_text(encoding='utf-8').replace('__AGENT_MAP_HASH__', map_manifest()['content_hash'])
             content = content.replace('__AGENT_API_BASE__', self.server.launch_provider.base_url)
+            layout_path = Path(__file__).resolve().parents[2] / 'unity-client/Assets/Sandbox/Resources/Maps/QinglanValley/capture-points.json'
+            layout_hash = hashlib.sha256(layout_path.read_bytes()).hexdigest() if layout_path.exists() else 'legacy'
+            content = content.replace('__AGENT_CAPTURE_LAYOUT_SHA256__', layout_hash)
             payload = content.encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -53,8 +56,9 @@ class SandboxWebHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        """仅允许本机页面同源申请一个席位，不公开引导密钥或其他角色令牌。"""
-        if self.path != "/api/local-session":
+        """同源页面可以申请席位，主持人可以建立独立的新对局。"""
+        new_game = self.path == "/api/local-new-game"
+        if not new_game and self.path != "/api/local-session":
             self.send_error(404, "Not Found")
             return
         origin = self.headers.get("Origin", "")
@@ -68,13 +72,23 @@ class SandboxWebHandler(http.server.SimpleHTTPRequestHandler):
             return
         try:
             body = json.loads(self.rfile.read(int(length)))
-            if not isinstance(body, dict) or set(body) != {"role", "map_hash", "capture_layout_sha256"}:
+            expected = {"game_id" if new_game else "role", "map_hash", "capture_layout_sha256"}
+            if not isinstance(body, dict) or set(body) != expected or not all(isinstance(value, str) and value for value in body.values()):
                 self.reply_json(400, dict(error=dict(message="接入参数无效")))
                 return
-            result = self.server.launch_provider.session(body["role"], body["map_hash"], body["capture_layout_sha256"])
+            if new_game:
+                scheme, _, bearer = self.headers.get("Authorization", "").partition(" ")
+                if scheme.lower() != "bearer" or not bearer or len(bearer) > 256:
+                    self.reply_json(401, dict(error=dict(message="请先连接主持人席位")))
+                    return
+                result = self.server.launch_provider.start_new_game(body["game_id"], bearer, body["map_hash"], body["capture_layout_sha256"])
+            else:
+                result = self.server.launch_provider.session(body["role"], body["map_hash"], body["capture_layout_sha256"])
         except (ValueError, OSError, WebLaunchError) as error:
-            message = str(error) if isinstance(error, WebLaunchError) else "本机接入未完成，请稍后重试"
-            self.reply_json(503, dict(error=dict(message=message)))
+            if isinstance(error, WebLaunchError):
+                self.reply_json(error.status, dict(error=dict(message=str(error))))
+            else:
+                self.reply_json(503, dict(error=dict(message="本机接入未完成，请稍后重试")))
             return
         self.reply_json(200, result)
 

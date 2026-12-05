@@ -21,7 +21,7 @@ SCHEMA = 'qinglan-exact-ledger-v1'
 
 @lru_cache(maxsize=1)
 def _parameters():
-    return json.loads(Path(__file__).with_name('rulebook-parameters-v1.json').read_text())
+    return json.loads(Path(__file__).with_name('rulebook-parameters-v1.json').read_text(encoding='utf-8'))
 
 
 def number(value):
@@ -291,16 +291,56 @@ def _distance2(a, b):
     return sum((number(a[k]) - number(b[k])) ** 2 for k in ('x_mm', 'z_mm'))
 
 
-def resolve_fire(state, *, seconds, start_positive, moved_energy, observed, receivers, fire_clear):
-    """冻结观察和步初资格后一次确定所有射击，再同步伤害；不循环边打边移除目标。"""
+def engagement_enabled(state):
+    """默认交战只对清单冻结交战模块的新对局生效；旧版对局与旧测试固件保持显式攻击。"""
+    return state.get('manifest', {}).get('battle_engagement') == _parameters()['engagement']['manifest_flag']
+
+
+def engagement_halt(state, *, contacts, fire_clear):
+    """接敌止步：移动中且无显式任务的坦克，步初冻结敌情进入攻击范围、射线合法且武器就绪时，
+    先取消本步移动通道原地停止（不追击、不接近、不改变站位），再由空闲自动开火同一步结算。"""
+    result = deepcopy(state); units = _units(result); halted = []
+    if not engagement_enabled(result):
+        return result, halted
+    seconds = result['battle_ledger']['elapsed_seconds'] + 5
+    for identity in sorted(units):
+        unit = units[identity]
+        if not (alive(unit) and unit['unit_type'] == 'ground' and unit.get('movement')
+                and not unit.get('task') and number(unit['energy']) > 0
+                and number(unit['ammo']) >= 1 and unit['next_fire_seconds'] <= seconds):
+            continue
+        engageable = any(alive(target) and target['side'] != unit['side']
+            and target['unit_id'] in contacts.get(unit['side'], set())
+            and _distance2(unit['position_mm'], target['position_mm'])
+                <= ((800 if target['unit_type'] == 'recon' and target['air_state'] != 'docked' else 600) * 1000) ** 2
+            and fire_clear(unit, target)
+            for target in units.values())
+        if engageable:
+            unit['movement'] = None
+            unit.pop('movement_progress', None)
+            halted.append(identity)
+    validate(result)
+    return result, halted
+
+
+def resolve_fire(state, *, seconds, start_positive, moved_energy, observed, receivers, fire_clear, auto_ids=()):
+    """冻结观察和步初资格后一次确定所有射击，再同步伤害；不循环边打边移除目标。
+
+    auto_ids为执行器按空闲条件选出的默认交战候选，只在新局清单启用交战模块时生效；
+    显式攻击任务始终优先，且自动开火与显式攻击共享同一冷却、游标与武器参数。
+    """
     result = deepcopy(state); units = _units(result); shots = []; damage = {}
     require(seconds == result['battle_ledger']['elapsed_seconds'] + 5, 'BATTLE_STATE_INVALID', '射击时钟无效')
+    enabled = engagement_enabled(result)
     for identity in sorted(units):
         unit = units[identity]; task = unit.get('task') or {}
+        action = task.get('action')
+        explicit = action in ('attack', 'attack_area')
+        auto = enabled and identity in auto_ids and not explicit
         if not (alive(unit) and identity in start_positive and number(unit['energy']) > 0
                 and unit['unit_type'] == 'ground' and identity not in receivers
                 and number(unit['ammo']) >= 1 and unit['next_fire_seconds'] <= seconds
-                and task.get('action') in ('attack', 'attack_area')):
+                and (explicit or auto)):
             continue
         base = number(moved_energy.get(identity, '0')); extra = base / 4
         if number(unit['energy']) <= extra:
@@ -310,11 +350,11 @@ def resolve_fire(state, *, seconds, start_positive, moved_energy, observed, rece
             if not (alive(target) and target['side'] != unit['side']
                     and target['unit_id'] in observed.get(unit['side'], set())):
                 continue
-            if task['action'] == 'attack':
-                if target['unit_id'] != task['target_id'] or target['life_id'] != task['target_life_id']:
-                    continue
-            else:
-                if _distance2(target['position_mm'], task['center_mm']) > number(task['radius_mm']) ** 2:
+            if explicit:
+                if action == 'attack':
+                    if target['unit_id'] != task['target_id'] or target['life_id'] != task['target_life_id']:
+                        continue
+                elif _distance2(target['position_mm'], task['center_mm']) > number(task['radius_mm']) ** 2:
                     continue
             range_mm = (800 if target['unit_type'] == 'recon' and target['air_state'] != 'docked' else 600) * 1000
             distance2 = _distance2(unit['position_mm'], target['position_mm'])

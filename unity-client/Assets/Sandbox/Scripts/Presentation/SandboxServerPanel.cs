@@ -12,6 +12,7 @@ namespace Qiongtu.Sandbox
         private SandboxServerClient serverClient;
         private bool serverMode, serverRefreshPanel;
         private string serverHead;
+        private int shownFivepointSeekRevision;
         private VisualElement connectionOverlay;
         private SandboxServerSave[] serverSaves = Array.Empty<SandboxServerSave>();
         private bool serverSavesLoading;
@@ -38,6 +39,7 @@ namespace Qiongtu.Sandbox
             if (serverClient.Busy || serverClient.HasPending) { Notify("请等待同步或先核对原命令结果"); return; }
             playing = false; serverMode = true; role = next; serverHead = null; serverBranch = null;
             deploymentMovingUnit = null;
+            serverArchiveMessage = "";
             Application.runInBackground = true;
             serverSaves = Array.Empty<SandboxServerSave>(); serverSavesLoaded = false; serverSavesOffset = 0;
             CloseRecordedReplay();
@@ -51,8 +53,9 @@ namespace Qiongtu.Sandbox
         /// <summary>后端保存退出成功后才结束当前客户端，失败时保留有效页面。</summary>
         private void OnServerCommandFinished(string commandType, bool succeeded)
         {
+            if (commandType == "enable_fivepoint") CompleteBattleStart(succeeded);
             if (!succeeded && (commandType == "movement_order" || commandType == "advance_deployment_movement")) deploymentMovingUnit = null;
-            if (succeeded && commandType == "archive_match") { serverHistoryOwner = null; if (settingsSection == "history" && settingsOverlay != null) RenderSettingsSection(); }
+            if (commandType == "archive_match") OnServerArchiveFinished(succeeded);
             if (succeeded && (commandType == "create_save" || commandType == "complete_exit")) serverSavesLoaded = false;
             if (commandType != "complete_exit" || !succeeded) return;
 #if UNITY_EDITOR
@@ -68,7 +71,8 @@ namespace Qiongtu.Sandbox
         private void OnServerChanged()
         {
             if (!serverMode) return;
-            string head = serverClient.View?.context.snapshot_id;
+            RefreshBattleEntry();
+            string head = serverClient.View?.frame_snapshot_id ?? serverClient.View?.context.snapshot_id;
             bool changed = head != serverHead;
             if (serverClient.View == null || (serverClient.View.context.branch_id != serverBranch && serverBranch != null))
             {
@@ -78,17 +82,26 @@ namespace Qiongtu.Sandbox
             }
             serverBranch = serverClient.View?.context.branch_id;
             serverHead = head;
+            if (shownFivepointSeekRevision != serverClient.FivepointSeekRevision)
+            {
+                shownFivepointSeekRevision = serverClient.FivepointSeekRevision;
+                world.ResetFivepointVisualPlayback();
+                encounterCursor.Invalidate();
+            }
             if (changed) serverSavesLoaded = false;
             RefreshProjection();
             RefreshSettingsConnection();
             if (settingsOverlay != null)
             {
-                if (settingsSection == "history" && !showLocalReportHistory)
+                if (settingsSection == "history")
                 {
                     if (!serverClient.Busy && serverHistoryOwner != ServerHistoryOwner) RenderSettingsSection();
                     if (!serverClient.Busy && !serverClient.HasPending && serverHistoryRefreshPending) RefreshServerHistory();
                     var archive = settingsContent.Q<Button>("archiveServerMatch");
-                    archive?.SetEnabled(serverClient.Healthy && !serverClient.Busy && !serverClient.HasPending);
+                    bool archiveReady = serverClient.Healthy && !serverClient.Busy && !serverClient.HasPending;
+                    archive?.SetEnabled(!archiveFormOpen && serverClient.Healthy);
+                    settingsContent.Q<Button>("confirmServerArchive")?.SetEnabled(!archiveSubmitting && archiveReady);
+                    settingsContent.Q<Button>("startNewGame")?.SetEnabled(serverClient.CanStartNewGame);
                 }
                 else if (changed && !serverClient.Busy && settingsSection == "results" && !showingPreview && string.IsNullOrEmpty(resultArchiveTitle))
                     RenderSettingsSection();
@@ -134,7 +147,8 @@ namespace Qiongtu.Sandbox
         {
             bool writable = serverClient.Healthy && !serverClient.Busy && !serverClient.HasPending && serverClient.View != null;
             SandboxServerCapabilities permission = serverClient.View?.capabilities;
-            bool fivepoint = serverClient.AuthorityView?.fivepoint != null;
+            bool fivepoint = serverClient.AuthorityView?.fivepoint != null
+                || serverClient.AuthorityView?.ruleset?.rule_version == "qinglan-fivepoint-custom-v1.1";
             foreach (string name in new[] { "redRole", "blueRole", "hostRole" }) root.Q<Button>(name).SetEnabled(!serverClient.Busy && !serverClient.HasPending);
             root.Q<Button>("stepButton").SetEnabled(!fivepoint && writable && permission != null && permission.can_advance && serverClient.View.clock.phase != "running");
             root.Q<Button>("playButton").SetEnabled(!fivepoint && writable && permission != null && (serverClient.View.clock.phase == "running" || permission.can_advance));
@@ -177,6 +191,15 @@ namespace Qiongtu.Sandbox
         private void BuildServerTasks()
         {
             if (serverClient.View?.fivepoint != null) { BuildFivepointTasks(); return; }
+            if (serverClient.View?.ruleset?.rule_version == "qinglan-fivepoint-custom-v1.1")
+            {
+                SetText("drawerTitle", "五点总册开局准备");
+                AddText(drawerContent, "当前为五点总册准备局。请先完成双方编制、兵营和单位部署，再由双方分别确认初始配置。", "body-text");
+                AddText(drawerContent, "正式地图发布校验通过前不能冻结正式五点对局。", "body-text");
+                if (serverClient.View.capabilities.can_set_ready)
+                    AddButton(drawerContent, "确认本方初始配置", () => SendServerCommand("set_ready", new SandboxServerReadyInput { ready = true }));
+                return;
+            }
             SetText("drawerTitle", "后端任务与协作");
             if (serverClient.View == null) { AddText(drawerContent, serverClient.Status, "body-text"); return; }
             SandboxServerView view = serverClient.View;
@@ -201,6 +224,12 @@ namespace Qiongtu.Sandbox
         private void BuildServerPlan()
         {
             if (serverClient.AuthorityView?.fivepoint != null) { BuildFivepointPlan(); return; }
+            if (serverClient.AuthorityView?.ruleset?.rule_version == "qinglan-fivepoint-custom-v1.1")
+            {
+                SetText("drawerTitle", "五点总册开局准备");
+                AddText(drawerContent, "准备局只显示当前总册的编制、部署、模型和地图发布状态。共同规划会在主持人冻结规则后开放。", "body-text");
+                return;
+            }
             SetText("drawerTitle", "后端建议与人工确认");
             if (serverClient.View == null || role == SandboxRole.Host) { AddText(drawerContent, "主持人仅查看等待摘要：" + projection.waitingSummary, "body-text"); return; }
             SandboxPlanData draft = projection.ownPlan.Copy();
